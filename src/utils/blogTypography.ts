@@ -552,7 +552,7 @@ function measureInBrowser(runs: Run[], punctuationOnly = false): Run[] {
   }));
 }
 
-function renderRuns(
+function planRuns(
   runs: Run[],
   width: number,
   em: number,
@@ -623,10 +623,45 @@ function renderRuns(
     if (hardBreak) edits.push(lineBreak(hardBreak));
   }
   if (!edits.length) return;
-  return {
-    restore: applyEdits(edits),
-    lineEnds,
-    merged: baseSpacings.size > 0,
+  return { edits, lineEnds, merged: baseSpacings.size > 0 };
+}
+
+function layoutMetrics(
+  paragraph: HTMLParagraphElement,
+  style: CSSStyleDeclaration,
+  measurement: MeasurementStyle,
+) {
+  const em = Number.parseFloat(style.fontSize);
+  const hanWidth = textWidth('汉', measurement) || em;
+  const leftInset = paragraph.clientLeft + Number.parseFloat(style.paddingLeft);
+  return { em, hanWidth, leftInset };
+}
+
+function measureLineEnds(
+  paragraph: HTMLParagraphElement,
+  width: number,
+  leftInset: number,
+  plan: NonNullable<ReturnType<typeof planRuns>>,
+) {
+  const right = paragraph.getBoundingClientRect().left + leftInset + width;
+  let misalignment = 0;
+  for (const { node, justified } of plan.lineEnds) {
+    const offset = node.getBoundingClientRect().right - right;
+    if (offset > 1 || (plan.merged && justified && Math.abs(offset) > 0.5))
+      return undefined;
+    if (justified) misalignment = Math.max(misalignment, Math.abs(offset));
+  }
+  return misalignment;
+}
+
+function rememberLayout(
+  paragraph: HTMLParagraphElement,
+  state: Paragraph,
+  restore: () => void,
+) {
+  state.restore = () => {
+    restore();
+    paragraph.classList.remove('blog-typeset');
   };
 }
 
@@ -640,9 +675,11 @@ function typeset(paragraph: HTMLParagraphElement, state: Paragraph) {
   state.runs ??= readRuns(paragraph, style, measurement);
   if (!state.runs) return;
 
-  const em = Number.parseFloat(style.fontSize);
-  const hanWidth = textWidth('汉', measurement) || em;
-  const leftInset = paragraph.clientLeft + Number.parseFloat(style.paddingLeft);
+  const { em, hanWidth, leftInset } = layoutMetrics(
+    paragraph,
+    style,
+    measurement,
+  );
   paragraph.classList.add('blog-typeset');
   // Match the browser's punctuation advance when it differs from Canvas.
   if (firstMeasurement) state.runs = measureInBrowser(state.runs, true);
@@ -651,24 +688,19 @@ function typeset(paragraph: HTMLParagraphElement, state: Paragraph) {
     runs: Run[],
     mergeSpacing = true,
   ): { restore: () => void; misalignment: number } | undefined => {
-    const result = renderRuns(runs, state.width, em, hanWidth, mergeSpacing);
-    if (!result) return undefined;
-    const right =
-      paragraph.getBoundingClientRect().left + leftInset + state.width;
-    let misalignment = 0;
-    for (const { node, justified } of result.lineEnds) {
-      const offset = node.getBoundingClientRect().right - right;
-      if (
-        offset > 1 ||
-        (result.merged && justified && Math.abs(offset) > 0.5)
-      ) {
-        result.restore();
-        // Keep explicit gaps if the browser advances inline spacing differently.
-        return result.merged ? render(runs, false) : undefined;
-      }
-      if (justified) misalignment = Math.max(misalignment, Math.abs(offset));
-    }
-    return { restore: result.restore, misalignment };
+    const plan = planRuns(runs, state.width, em, hanWidth, mergeSpacing);
+    if (!plan) return undefined;
+    const restore = applyEdits(plan.edits);
+    const misalignment = measureLineEnds(
+      paragraph,
+      state.width,
+      leftInset,
+      plan,
+    );
+    if (misalignment !== undefined) return { restore, misalignment };
+    restore();
+    // Keep explicit gaps if the browser advances inline spacing differently.
+    return plan.merged ? render(runs, false) : undefined;
   };
 
   let rendered = render(state.runs);
@@ -696,10 +728,65 @@ function typeset(paragraph: HTMLParagraphElement, state: Paragraph) {
     paragraph.classList.remove('blog-typeset');
     return;
   }
-  state.restore = () => {
-    restore();
-    paragraph.classList.remove('blog-typeset');
-  };
+  rememberLayout(paragraph, state, restore);
+}
+
+type ResizeTarget = {
+  paragraph: HTMLParagraphElement;
+  state: Paragraph;
+  runs: Run[];
+};
+
+function typesetResized(targets: ResizeTarget[]) {
+  // Restore the source text in every paragraph before reading unstyled metrics.
+  for (const { state } of targets) {
+    state.restore?.();
+    delete state.restore;
+  }
+  const measured = targets.map((target) => {
+    const style = getComputedStyle(target.paragraph);
+    return {
+      ...target,
+      ...layoutMetrics(target.paragraph, style, measurementStyle(style)),
+    };
+  });
+  // Planning reads inline styles but only creates detached edits.
+  for (const { paragraph } of measured) paragraph.classList.add('blog-typeset');
+  const planned = measured.map((target) => ({
+    ...target,
+    plan: planRuns(
+      target.runs,
+      target.state.width,
+      target.em,
+      target.hanWidth,
+      true,
+    ),
+  }));
+  const rendered = planned.map((target) => ({
+    ...target,
+    restore: target.plan && applyEdits(target.plan.edits),
+  }));
+  // Measure all line ends before any fallback writes to the live DOM.
+  const checked = rendered.map((target) => ({
+    ...target,
+    misalignment:
+      target.plan &&
+      measureLineEnds(
+        target.paragraph,
+        target.state.width,
+        target.leftInset,
+        target.plan,
+      ),
+  }));
+  for (const { paragraph, state, restore, misalignment } of checked) {
+    if (restore && misalignment !== undefined && misalignment <= 0.5) {
+      rememberLayout(paragraph, state, restore);
+    } else {
+      restore?.();
+      paragraph.classList.remove('blog-typeset');
+      typeset(paragraph, state);
+    }
+  }
 }
 
 export function setupBlogTypography() {
@@ -712,8 +799,14 @@ export function setupBlogTypography() {
     if (frame) return;
     frame = requestAnimationFrame(() => {
       frame = 0;
-      for (const paragraph of pending)
-        typeset(paragraph, paragraphs.get(paragraph)!);
+      const resized: ResizeTarget[] = [];
+      for (const paragraph of pending) {
+        const state = paragraphs.get(paragraph)!;
+        if (state.runs && state.restore && state.width && paragraph.isConnected)
+          resized.push({ paragraph, state, runs: state.runs });
+        else typeset(paragraph, state);
+      }
+      typesetResized(resized);
       pending.clear();
     });
   };
