@@ -48,10 +48,10 @@ const segmenter =
 
 const inlineTags =
   'a, abbr, b, del, em, i, ins, mark, s, small, span, strong, u';
-const footnoteLink = 'a[data-footnote-ref]';
+const footnoteLink = 'a[data-footnote-ref], a[data-footnote-backref]';
 const atomicTags = `code, kbd, samp, sub, sup, .katex, ${footnoteLink}`;
 const excluded =
-  'header, .footnotes, .not-prose, astro-island, [popover], [contenteditable], [hidden]';
+  'header, .not-prose, astro-island, [popover], [contenteditable], [hidden]';
 
 const measuredWidths = new Map<string, Map<string, number>>();
 const measuredInk = new Map<string, NonNullable<ChineseLayoutToken['ink']>>();
@@ -449,6 +449,7 @@ function applyEdits(edits: Edit[]) {
   const afterElement = new Map<Element, Node>();
   const added: Node[] = [];
   for (const { node, position, side, endOffset } of edits) {
+    node.setAttribute('data-blog-typeset-edit', '');
     added.push(node);
     if ('offset' in position) {
       const edits = textEdits.get(position.node) ?? [];
@@ -789,7 +790,7 @@ function typesetResized(targets: ResizeTarget[]) {
   }
 }
 
-export function setupBlogTypography() {
+export function setupBlogTypography(popover?: HTMLElement) {
   if (!segmenter || typeof ResizeObserver !== 'function') return;
   const paragraphs = new Map<HTMLParagraphElement, Paragraph>();
   const pending = new Set<HTMLParagraphElement>();
@@ -819,11 +820,15 @@ export function setupBlogTypography() {
       enqueue(paragraph);
     }
   });
-  for (const paragraph of document.querySelectorAll<HTMLParagraphElement>(
-    '[data-blog-typography] p',
-  )) {
-    if (paragraph.closest(excluded) || !han.test(paragraph.textContent))
-      continue;
+  const candidates = popover
+    ? popover.querySelectorAll<HTMLParagraphElement>('p')
+    : document.querySelectorAll<HTMLParagraphElement>(
+        '[data-blog-typography] p',
+      );
+  for (const paragraph of candidates) {
+    const ancestor = paragraph.closest(excluded);
+    if (ancestor && ancestor !== popover) continue;
+    if (!han.test(paragraph.textContent)) continue;
     paragraph.classList.add('blog-typeset-wrap');
     paragraphs.set(paragraph, { width: 0 });
     observer.observe(paragraph);
@@ -831,7 +836,7 @@ export function setupBlogTypography() {
   if (!paragraphs.size) return;
 
   // Browser font caches must be invalidated when a web font replaces its fallback.
-  document.fonts.addEventListener('loadingdone', () => {
+  const refreshFonts = () => {
     clearCache();
     measuredWidths.clear();
     measuredInk.clear();
@@ -839,5 +844,15 @@ export function setupBlogTypography() {
       delete state.runs;
       enqueue(paragraph);
     }
-  });
+  };
+  document.fonts.addEventListener('loadingdone', refreshFonts);
+  return () => {
+    observer.disconnect();
+    cancelAnimationFrame(frame);
+    document.fonts.removeEventListener('loadingdone', refreshFonts);
+    for (const [paragraph, state] of paragraphs) {
+      state.restore?.();
+      paragraph.classList.remove('blog-typeset-wrap');
+    }
+  };
 }

@@ -53,14 +53,38 @@
 
     const controller = new AbortController();
     const { signal } = controller;
+    let setupTypography:
+      | typeof import('@utils/blogTypography').setupBlogTypography
+      | undefined;
+    let stopTypography: (() => void) | undefined;
+    const typeset = () => {
+      if (popover.matches(':popover-open'))
+        stopTypography = setupTypography?.(popover);
+    };
+    const resetTypography = () => {
+      stopTypography?.();
+      stopTypography = undefined;
+    };
+    if (new URLSearchParams(window.location.search).has('pretext')) {
+      void import('@utils/blogTypography').then(({ setupBlogTypography }) => {
+        if (signal.aborted) return;
+        setupTypography = setupBlogTypography;
+        typeset();
+      });
+    }
 
     function renderContent(footnote: Footnote) {
-      // Clone authored Markdown; remove duplicate IDs and back references.
       const content = footnote.source.cloneNode(true) as HTMLElement;
+      // Restore the source text before typesetting at the popover width.
+      for (const edit of content.querySelectorAll('[data-blog-typeset-edit]'))
+        edit.replaceWith(...edit.childNodes);
+      for (const paragraph of content.querySelectorAll('.blog-typeset-wrap'))
+        paragraph.classList.remove('blog-typeset', 'blog-typeset-wrap');
       for (const backref of content.querySelectorAll('[data-footnote-backref]'))
         backref.remove();
       for (const element of content.querySelectorAll('[id]'))
         element.removeAttribute('id');
+      content.normalize();
       const sourceLink = document.createElement('a');
       sourceLink.href = footnote.href;
       sourceLink.setAttribute('aria-label', '跳转到脚注');
@@ -78,6 +102,7 @@
       'beforetoggle',
       (event) => {
         if ((event as ToggleEvent).newState !== 'closed') return;
+        resetTypography();
         closing = true;
         clearTimeout(toggleTimer);
         toggleTimer = setTimeout(() => {
@@ -109,9 +134,11 @@
         cancelClose();
         if (closing) return;
         if (active === footnote && popover.matches(':popover-open')) return;
+        resetTypography();
         active = footnote;
         renderContent(footnote);
         popover.showPopover();
+        typeset();
         position();
       };
       reference.addEventListener(
@@ -145,6 +172,7 @@
     return {
       destroy() {
         controller.abort();
+        resetTypography();
         cancelClose();
         clearTimeout(toggleTimer);
         observer.disconnect();
