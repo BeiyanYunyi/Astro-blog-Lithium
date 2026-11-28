@@ -17,7 +17,13 @@ type Edit = {
   endOffset?: number;
 };
 type Run = { tokens: Token[]; hardBreak: Position | undefined };
-type Word = { token: Token; style: CSSStyleDeclaration; lang: string };
+type MeasurementStyle = {
+  font: string;
+  letterSpacing: number;
+  wordSpacing: number;
+  widths: Map<string, number>;
+};
+type Word = { token: Token; style: MeasurementStyle; lang: string };
 type Paragraph = {
   width: number;
   runs?: Run[] | null;
@@ -55,7 +61,7 @@ function measurementFont(style: CSSStyleDeclaration) {
   return `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
 }
 
-function textWidth(text: string, style: CSSStyleDeclaration) {
+function measurementStyle(style: CSSStyleDeclaration): MeasurementStyle {
   const font = measurementFont(style);
   const letterSpacing = Number.parseFloat(style.letterSpacing) || 0;
   const wordSpacing = Number.parseFloat(style.wordSpacing) || 0;
@@ -65,6 +71,13 @@ function textWidth(text: string, style: CSSStyleDeclaration) {
     widths = new Map();
     measuredWidths.set(key, widths);
   }
+  return { font, letterSpacing, wordSpacing, widths };
+}
+
+function textWidth(
+  text: string,
+  { font, letterSpacing, wordSpacing, widths }: MeasurementStyle,
+) {
   const cached = widths.get(text);
   if (cached !== undefined) return cached;
 
@@ -80,11 +93,10 @@ function textWidth(text: string, style: CSSStyleDeclaration) {
   return width;
 }
 
-function glyphInk(text: string, style: CSSStyleDeclaration) {
+function glyphInk(text: string, font: string) {
   if (measurementContext === undefined)
     measurementContext = document.createElement('canvas').getContext('2d');
   if (!measurementContext) return {};
-  const font = measurementFont(style);
   const key = `${font}/${text}`;
   let ink = measuredInk.get(key);
   if (!ink) {
@@ -238,10 +250,13 @@ function tokenize(text: string, segmenter: Intl.Segmenter) {
   return tokens;
 }
 
-function readRuns(paragraph: HTMLParagraphElement): Run[] | null {
+function readRuns(
+  paragraph: HTMLParagraphElement,
+  paragraphStyle: CSSStyleDeclaration,
+  paragraphMeasurement: MeasurementStyle,
+): Run[] | null {
   if (!segmenter || rightToLeft.test(paragraph.textContent)) return null;
   const graphemes = segmenter;
-  const paragraphStyle = getComputedStyle(paragraph);
   if (
     paragraphStyle.display !== 'block' ||
     !['start', 'left'].includes(paragraphStyle.textAlign) ||
@@ -277,6 +292,8 @@ function readRuns(paragraph: HTMLParagraphElement): Run[] | null {
     )
       return false;
 
+    const measurement =
+      parent === paragraph ? paragraphMeasurement : measurementStyle(style);
     for (const node of parent.childNodes) {
       if (node instanceof Text) {
         for (const { text, index } of tokenize(node.data, graphemes)) {
@@ -287,21 +304,27 @@ function readRuns(paragraph: HTMLParagraphElement): Run[] | null {
           } else if (explicitBreak.test(text) || collapsible.test(text)) {
             pendingSpace ??= {
               text: ' ',
-              width: textWidth(' ', style),
+              width: textWidth(' ', measurement),
               start,
               end,
             };
           } else {
             const token: Token = {
               text,
-              width: textWidth(text, style),
-              ...(punctuation.test(text) ? glyphInk(text, style) : {}),
+              width: textWidth(text, measurement),
+              ...(punctuation.test(text)
+                ? glyphInk(text, measurement.font)
+                : {}),
               start,
               end,
             };
             push(token);
             if (latinWord.test(text))
-              words.push({ token, style, lang: hyphenationLanguage(node) });
+              words.push({
+                token,
+                style: measurement,
+                lang: hyphenationLanguage(node),
+              });
           }
         }
         continue;
@@ -349,7 +372,10 @@ function readRuns(paragraph: HTMLParagraphElement): Run[] | null {
             : undefined;
         const ink =
           footnote &&
-          glyphInk(footnote.textContent.trim(), getComputedStyle(footnote)).ink;
+          glyphInk(
+            footnote.textContent.trim(),
+            measurementFont(getComputedStyle(footnote)),
+          ).ink;
         const inset = footnote
           ? footnote.getBoundingClientRect().left - box.left
           : 0;
@@ -608,13 +634,14 @@ function typeset(paragraph: HTMLParagraphElement, state: Paragraph) {
   state.restore?.();
   delete state.restore;
   if (!state.width || !paragraph.isConnected) return;
+  const style = getComputedStyle(paragraph);
+  const measurement = measurementStyle(style);
   const firstMeasurement = !state.runs;
-  state.runs ??= readRuns(paragraph);
+  state.runs ??= readRuns(paragraph, style, measurement);
   if (!state.runs) return;
 
-  const style = getComputedStyle(paragraph);
   const em = Number.parseFloat(style.fontSize);
-  const hanWidth = textWidth('汉', style) || em;
+  const hanWidth = textWidth('汉', measurement) || em;
   const leftInset = paragraph.clientLeft + Number.parseFloat(style.paddingLeft);
   paragraph.classList.add('blog-typeset');
   // Match the browser's punctuation advance when it differs from Canvas.
