@@ -402,10 +402,17 @@ function readRuns(
 
 function spacing(position: Position, side: Edit['side'], amount: number): Edit {
   const node = document.createElement('span');
-  // An empty inline box moves the following text without adding copyable spaces.
-  node.style.marginInlineEnd = `${amount}px`;
   node.className = 'print:hidden';
   node.setAttribute('aria-hidden', 'true');
+  // Edits of whole elements are siblings, so check their parent as well.
+  if (amount > 0 && position.node.parentElement?.closest('a')) {
+    // WebKit skips margins when drawing the link's underline. Generated
+    // whitespace carries the underline without adding copyable spaces.
+    node.classList.add('after:blog-link-spacing');
+    node.style.setProperty('--blog-link-spacing', `${amount}px`);
+  } else {
+    node.style.marginInlineEnd = `${amount}px`;
+  }
   return { node, position, side };
 }
 
@@ -617,6 +624,7 @@ function planRuns(
         if (line.hyphenated) edits.push(hyphen(end));
         const justified = index < lines.length - 1;
         const marker = justified ? lineBreak(end) : spacing(end, 'after', 0);
+        marker.node.classList.add('blog-typeset-line-end');
         edits.push(marker);
         lineEnds.push({ node: marker.node, justified });
       }
@@ -822,10 +830,184 @@ function wrapListItemText(item: HTMLElement) {
   });
 }
 
+function selectedTextRects(range: Range, paragraph: HTMLElement) {
+  const clipped = range.cloneRange();
+  if (!paragraph.contains(range.startContainer)) clipped.setStart(paragraph, 0);
+  if (!paragraph.contains(range.endContainer))
+    clipped.setEnd(paragraph, paragraph.childNodes.length);
+  return [...clipped.getClientRects()].filter(({ width }) => width > 0);
+}
+
+type SelectionLineBox = { top: number; height: number };
+
+function measureSelectionLineBoxes(
+  markers: HTMLElement[],
+  paragraphTop: number,
+) {
+  // Chromium paints selection across the actual line box, including extra
+  // height contributed by inline elements. Locate its edges using zero-sized
+  // probes that sit on the same line and add no text or spacing.
+  const probes = markers.map((marker) => {
+    const top = document.createElement('span');
+    top.style.cssText =
+      'display:inline-block;width:0;height:0;vertical-align:top';
+    const bottom = top.cloneNode() as HTMLElement;
+    bottom.style.verticalAlign = 'bottom';
+    marker.append(top, bottom);
+    return { top, bottom };
+  });
+  const bounds = probes.map(({ top, bottom }) => {
+    const start = top.getBoundingClientRect().top;
+    const end = bottom.getBoundingClientRect().top;
+    return { top: start - paragraphTop, height: end - start };
+  });
+  for (const { top, bottom } of probes) {
+    top.remove();
+    bottom.remove();
+  }
+  return bounds;
+}
+
+function selectionBackground(
+  paragraph: HTMLElement,
+  ranges: Range[],
+  lineBoxCache: WeakMap<HTMLElement, SelectionLineBox[]> | undefined,
+) {
+  const box = paragraph.getBoundingClientRect();
+  const markers = [
+    ...paragraph.querySelectorAll<HTMLElement>('.blog-typeset-line-end'),
+  ];
+  const [firstMarker] = markers;
+  if (!firstMarker) return '';
+  let lineBoxes = lineBoxCache?.get(firstMarker);
+  if (lineBoxCache && !lineBoxes) {
+    lineBoxes = measureSelectionLineBoxes(markers, box.top);
+    lineBoxCache.set(firstMarker, lineBoxes);
+  }
+  const lines = markers.map((marker, index) => {
+    const rect = marker.getBoundingClientRect();
+    const lineBox = lineBoxes?.[index];
+    const top = lineBox ? box.top + lineBox.top : rect.top;
+    const height = lineBox?.height ?? 0;
+    return {
+      center: lineBox ? top + height / 2 : rect.top + rect.height / 2,
+      top,
+      height,
+    };
+  });
+
+  // Use the actual line markers so a fragment with different font metrics
+  // (such as Latin text or a superscript) still shares its line's background.
+  const lineFor = (rect: DOMRect) => {
+    const center = rect.top + rect.height / 2;
+    return lines.reduce((nearest, candidate) =>
+      Math.abs(candidate.center - center) < Math.abs(nearest.center - center)
+        ? candidate
+        : nearest,
+    );
+  };
+  if (!lineBoxes) {
+    // Firefox follows the text bounds. Use the tallest text rectangle on each
+    // full line so its band stays steady as the selection crosses fonts.
+    const paragraphRange = document.createRange();
+    paragraphRange.selectNodeContents(paragraph);
+    for (const rect of selectedTextRects(paragraphRange, paragraph)) {
+      const line = lineFor(rect);
+      if (rect.height > line.height) {
+        line.top = rect.top;
+        line.height = rect.height;
+      }
+    }
+  }
+
+  const layers: string[] = [];
+  for (const range of ranges) {
+    const bounds = new Map<
+      (typeof lines)[number],
+      { left: number; right: number }
+    >();
+    for (const rect of selectedTextRects(range, paragraph)) {
+      const line = lineFor(rect);
+      const current = bounds.get(line);
+      if (current) {
+        current.left = Math.min(current.left, rect.left);
+        current.right = Math.max(current.right, rect.right);
+      } else {
+        bounds.set(line, { left: rect.left, right: rect.right });
+      }
+    }
+    for (const [{ top, height }, { left, right }] of bounds) {
+      const x = left - box.left - paragraph.clientLeft;
+      const y = top - box.top - paragraph.clientTop;
+      layers.push(
+        `linear-gradient(var(--blog-selection-color, Highlight) 0 0) ${x}px ${y}px / ${right - left}px ${height}px no-repeat`,
+      );
+    }
+  }
+  return layers.join(', ');
+}
+
+function clearSelectionBackground(paragraph: HTMLElement) {
+  paragraph.classList.remove(
+    'blog-selection-painted',
+    'blog-selection-inactive',
+  );
+  paragraph.style.removeProperty('--blog-selection-background');
+}
+
 export function setupBlogTypography(popover?: HTMLElement) {
   if (!segmenter || typeof ResizeObserver !== 'function') return;
   const paragraphs = new Map<HTMLElement, Paragraph>();
   const pending = new Set<HTMLElement>();
+  // Apple WebKit already fills internal selection gaps. Painting them again
+  // would compound its translucent native highlight.
+  const paintSelection = !CSS.supports(
+    'color',
+    '-apple-system-selected-content-background',
+  );
+  // New layouts replace the markers, invalidating any measured line boxes.
+  const lineBoxCache =
+    paintSelection && !CSS.supports('-moz-appearance', 'none')
+      ? new WeakMap<HTMLElement, SelectionLineBox[]>()
+      : undefined;
+  let selectedParagraphs = new Map<HTMLElement, string>();
+  const updateSelectionFocus = () => {
+    const inactive = !document.hasFocus();
+    for (const paragraph of selectedParagraphs.keys())
+      paragraph.classList.toggle('blog-selection-inactive', inactive);
+  };
+  const updateSelectionBackground = () => {
+    if (!paintSelection) return;
+    const selection = document.getSelection();
+    const next = new Map<HTMLElement, string>();
+    if (selection && !selection.isCollapsed) {
+      const ranges = Array.from({ length: selection.rangeCount }, (_, index) =>
+        selection.getRangeAt(index),
+      );
+      for (const paragraph of paragraphs.keys()) {
+        if (!paragraph.classList.contains('blog-typeset')) continue;
+        const overlapping = ranges.filter((range) =>
+          range.intersectsNode(paragraph),
+        );
+        if (!overlapping.length) continue;
+        const background = selectionBackground(
+          paragraph,
+          overlapping,
+          lineBoxCache,
+        );
+        if (background) next.set(paragraph, background);
+      }
+    }
+    for (const paragraph of selectedParagraphs.keys())
+      if (!next.has(paragraph)) clearSelectionBackground(paragraph);
+    for (const [paragraph, background] of next) {
+      if (selectedParagraphs.get(paragraph) === background) continue;
+      paragraph.style.setProperty('--blog-selection-background', background);
+      paragraph.classList.add('blog-selection-painted');
+    }
+    selectedParagraphs = next;
+    updateSelectionFocus();
+  };
   let frame = 0;
   const enqueue = (paragraph: HTMLElement) => {
     pending.add(paragraph);
@@ -841,6 +1023,7 @@ export function setupBlogTypography(popover?: HTMLElement) {
       }
       typesetResized(resized);
       pending.clear();
+      updateSelectionBackground();
     });
   };
   const observer = new ResizeObserver((entries) => {
@@ -880,6 +1063,12 @@ export function setupBlogTypography(popover?: HTMLElement) {
   }
   if (!paragraphs.size) return;
 
+  if (paintSelection) {
+    document.addEventListener('selectionchange', updateSelectionBackground);
+    document.addEventListener('visibilitychange', updateSelectionFocus);
+    window.addEventListener('focus', updateSelectionFocus);
+    window.addEventListener('blur', updateSelectionFocus);
+  }
   // Browser font caches must be invalidated when a web font replaces its fallback.
   const refreshFonts = () => {
     clearCache();
@@ -894,6 +1083,12 @@ export function setupBlogTypography(popover?: HTMLElement) {
   return () => {
     observer.disconnect();
     cancelAnimationFrame(frame);
+    document.removeEventListener('selectionchange', updateSelectionBackground);
+    document.removeEventListener('visibilitychange', updateSelectionFocus);
+    window.removeEventListener('focus', updateSelectionFocus);
+    window.removeEventListener('blur', updateSelectionFocus);
+    for (const paragraph of selectedParagraphs.keys())
+      clearSelectionBackground(paragraph);
     document.fonts.removeEventListener('loadingdone', refreshFonts);
     for (const [paragraph, state] of paragraphs) {
       state.restore?.();
