@@ -105,8 +105,8 @@ export default defineConfig({
     'blog-typeset': [
       '[@media_screen]:!whitespace-nowrap',
       '[@media_screen]:[text-autospace:no-autospace]',
-      // Keep kerning consistent between width probes and mixed-script text.
-      '[@media_screen]:[font-kerning:normal]',
+      // Use additive advances for the individually measured layout tokens.
+      '[@media_screen]:[font-kerning:none]',
       '[@media_screen]:[text-spacing-trim:space-all]',
       '[@media_screen]:[&_code]:!whitespace-pre',
       // Hide the native background before selectionchange can paint a band.
