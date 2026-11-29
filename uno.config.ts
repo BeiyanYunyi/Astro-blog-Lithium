@@ -54,6 +54,7 @@ export default defineConfig({
     ...safeList,
     'blog-typeset',
     'blog-typeset-wrap',
+    'blog-typeset-list-text',
     'blog-letter-spacing',
     'print:hidden',
     "after:content-['-']",
@@ -75,6 +76,7 @@ export default defineConfig({
   ],
   shortcuts: {
     card: 'bg-white dark:bg-stone-800 rounded-md shadow-app',
+    'blog-typeset-list-text': '[@media_screen]:block',
     'blog-typeset-wrap': '[@media_screen]:[overflow-wrap:anywhere]',
     'blog-letter-spacing': [
       '[@media_screen]:[letter-spacing:var(--blog-letter-spacing)]',

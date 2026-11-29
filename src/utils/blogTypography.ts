@@ -251,7 +251,7 @@ function tokenize(text: string, segmenter: Intl.Segmenter) {
 }
 
 function readRuns(
-  paragraph: HTMLParagraphElement,
+  paragraph: HTMLElement,
   paragraphStyle: CSSStyleDeclaration,
   paragraphMeasurement: MeasurementStyle,
 ): Run[] | null {
@@ -628,7 +628,7 @@ function planRuns(
 }
 
 function layoutMetrics(
-  paragraph: HTMLParagraphElement,
+  paragraph: HTMLElement,
   style: CSSStyleDeclaration,
   measurement: MeasurementStyle,
 ) {
@@ -639,7 +639,7 @@ function layoutMetrics(
 }
 
 function measureLineEnds(
-  paragraph: HTMLParagraphElement,
+  paragraph: HTMLElement,
   width: number,
   leftInset: number,
   plan: NonNullable<ReturnType<typeof planRuns>>,
@@ -656,7 +656,7 @@ function measureLineEnds(
 }
 
 function rememberLayout(
-  paragraph: HTMLParagraphElement,
+  paragraph: HTMLElement,
   state: Paragraph,
   restore: () => void,
 ) {
@@ -666,7 +666,7 @@ function rememberLayout(
   };
 }
 
-function typeset(paragraph: HTMLParagraphElement, state: Paragraph) {
+function typeset(paragraph: HTMLElement, state: Paragraph) {
   state.restore?.();
   delete state.restore;
   if (!state.width || !paragraph.isConnected) return;
@@ -733,7 +733,7 @@ function typeset(paragraph: HTMLParagraphElement, state: Paragraph) {
 }
 
 type ResizeTarget = {
-  paragraph: HTMLParagraphElement;
+  paragraph: HTMLElement;
   state: Paragraph;
   runs: Run[];
 };
@@ -790,12 +790,44 @@ function typesetResized(targets: ResizeTarget[]) {
   }
 }
 
+function wrapListItemText(item: HTMLElement) {
+  const runs: ChildNode[][] = [];
+  let inlineNodes: ChildNode[] = [];
+  const endRun = () => {
+    if (inlineNodes.some((node) => han.test(node.textContent ?? '')))
+      runs.push(inlineNodes);
+    inlineNodes = [];
+  };
+
+  // Leave nested lists and paragraphs in place so each gets its own width.
+  for (const node of item.childNodes) {
+    if (
+      node instanceof Element &&
+      (!node.matches(`br, ${inlineTags}, ${atomicTags}`) ||
+        node.matches(excluded))
+    ) {
+      endRun();
+    } else {
+      inlineNodes.push(node);
+    }
+  }
+  endRun();
+  return runs.map((nodes) => {
+    const paragraph = document.createElement('span');
+    paragraph.className = 'blog-typeset-list-text';
+    paragraph.setAttribute('data-blog-typeset-edit', '');
+    nodes[0]!.before(paragraph);
+    paragraph.append(...nodes);
+    return paragraph;
+  });
+}
+
 export function setupBlogTypography(popover?: HTMLElement) {
   if (!segmenter || typeof ResizeObserver !== 'function') return;
-  const paragraphs = new Map<HTMLParagraphElement, Paragraph>();
-  const pending = new Set<HTMLParagraphElement>();
+  const paragraphs = new Map<HTMLElement, Paragraph>();
+  const pending = new Set<HTMLElement>();
   let frame = 0;
-  const enqueue = (paragraph: HTMLParagraphElement) => {
+  const enqueue = (paragraph: HTMLElement) => {
     pending.add(paragraph);
     if (frame) return;
     frame = requestAnimationFrame(() => {
@@ -813,7 +845,7 @@ export function setupBlogTypography(popover?: HTMLElement) {
   };
   const observer = new ResizeObserver((entries) => {
     for (const { target, contentRect } of entries) {
-      const paragraph = target as HTMLParagraphElement;
+      const paragraph = target as HTMLElement;
       const state = paragraphs.get(paragraph);
       if (!state || state.width === contentRect.width) continue;
       state.width = contentRect.width;
@@ -821,17 +853,30 @@ export function setupBlogTypography(popover?: HTMLElement) {
     }
   });
   const candidates = popover
-    ? popover.querySelectorAll<HTMLParagraphElement>('p')
-    : document.querySelectorAll<HTMLParagraphElement>(
-        '[data-blog-typography] p',
+    ? popover.querySelectorAll<HTMLElement>('p, li')
+    : document.querySelectorAll<HTMLElement>(
+        '[data-blog-typography] :is(p, li)',
       );
-  for (const paragraph of candidates) {
-    const ancestor = paragraph.closest(excluded);
-    if (ancestor && ancestor !== popover) continue;
-    if (!han.test(paragraph.textContent)) continue;
+  const listParagraphs: HTMLElement[] = [];
+  const observe = (paragraph: HTMLElement) => {
     paragraph.classList.add('blog-typeset-wrap');
     paragraphs.set(paragraph, { width: 0 });
     observer.observe(paragraph);
+  };
+  for (const candidate of candidates) {
+    const ancestor = candidate.closest(excluded);
+    if (ancestor && ancestor !== popover) continue;
+    if (candidate.matches('li')) {
+      // A block inside an inside-marker list item would move its text
+      // below the marker.
+      if (getComputedStyle(candidate).listStylePosition !== 'outside') continue;
+      for (const paragraph of wrapListItemText(candidate)) {
+        listParagraphs.push(paragraph);
+        observe(paragraph);
+      }
+    } else if (han.test(candidate.textContent)) {
+      observe(candidate);
+    }
   }
   if (!paragraphs.size) return;
 
@@ -854,5 +899,7 @@ export function setupBlogTypography(popover?: HTMLElement) {
       state.restore?.();
       paragraph.classList.remove('blog-typeset-wrap');
     }
+    for (const paragraph of listParagraphs)
+      paragraph.replaceWith(...paragraph.childNodes);
   };
 }

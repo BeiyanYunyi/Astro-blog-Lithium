@@ -17,6 +17,10 @@ body {
   @apply text-sm bg-stone-100 py-2 dark:bg-stone-900;
 }
 
+.prose :where(blockquote):not(:where(.not-prose, pre *)) {
+  @apply pr-4;
+}
+
 .prose :where(blockquote):not(:where(.not-prose, pre *)) p {
   font-style: normal;
 }
