@@ -24,6 +24,57 @@ function layout(text: string, width: number) {
   });
 }
 
+test('wraps an overwide code span without changing its internal spacing', () => {
+  const literal = { kind: 'code' } as const;
+  const text = '甲， 乙/丙';
+  const tokens = Array.from(text, (text) => ({ text, width: 16, literal }));
+  const lines = layoutChineseParagraph(tokens, 50, 16);
+  assert.ok(lines && lines.length > 1);
+  assert.equal(
+    lines
+      .map(({ start, end }) =>
+        tokens
+          .slice(start, end)
+          .map(({ text }) => text)
+          .join(''),
+      )
+      .join(''),
+    text,
+  );
+  for (const line of lines) {
+    assert.ok(line.adjustments.every((gap) => gap === 0));
+    assert.ok(line.beforeAdjustments.every((gap) => gap === 0));
+  }
+});
+
+test('justifies URL fragments without inserting a hyphen', () => {
+  const literal = { kind: 'url' } as const;
+  const tokens = Array.from('https://example.com/abcdefgh', (text) => ({
+    text,
+    width: 8,
+    literal,
+  }));
+  const lines = layoutChineseParagraph(tokens, 34, 16);
+  assert.ok(lines && lines.length > 1);
+  assert.ok(lines.some((line) => line.adjustments.some((gap) => gap > 0)));
+  assert.ok(lines.every((line) => !line.hyphenated));
+});
+
+test('breaks code that fits the column when surrounding prose aligns better', () => {
+  const literal = { kind: 'code' } as const;
+  const tokens = [
+    ...Array.from('甲乙丙', (text) => ({ text, width: 16 })),
+    ...Array.from('abcde', (text) => ({ text, width: 8, literal })),
+    ...Array.from('丁戊己庚辛', (text) => ({ text, width: 16 })),
+  ];
+  const lines = layoutChineseParagraph(tokens, 64, 16);
+  assert.ok(lines);
+  assert.equal(lines[0]?.end, 4);
+  assert.ok(lines[0]!.adjustments[0]! > 0);
+  assert.deepEqual(lines[1]!.adjustments.slice(0, 3), [0, 0, 0]);
+  assert.ok(lines[1]!.adjustments[3]! > 0);
+});
+
 test('keeps opening quotes off automatic line boundaries in tight columns', () => {
   for (const width of [48, 64, 72, 80, 96]) {
     const lines = layout('甲乙丙“冠状病毒已在武汉传播”？下一段', width);

@@ -9,7 +9,11 @@ import {
 } from './chineseLineBreak';
 
 type Position = { node: Text; offset: number } | { node: Element };
-type Token = ChineseLayoutToken & { start: Position; end: Position };
+type Token = ChineseLayoutToken & {
+  start: Position;
+  end: Position;
+  codeDecoration?: number;
+};
 type Edit = {
   node: HTMLElement;
   position: Position;
@@ -49,7 +53,8 @@ const segmenter =
 const inlineTags =
   'a, abbr, b, del, em, i, ins, mark, s, small, span, strong, u';
 const footnoteLink = 'a[data-footnote-ref], a[data-footnote-backref]';
-const atomicTags = `code, kbd, samp, sub, sup, .katex, ${footnoteLink}`;
+// Keep ruby bases and their annotations together in the browser layout.
+const atomicTags = `code, kbd, samp, sub, sup, ruby, .katex, ${footnoteLink}`;
 const excluded =
   'header, .not-prose, astro-island, [popover], [contenteditable], [hidden]';
 
@@ -250,6 +255,22 @@ function tokenize(text: string, segmenter: Intl.Segmenter) {
   return tokens;
 }
 
+function literalTokens(
+  node: Text,
+  graphemes: Intl.Segmenter,
+  measurement: MeasurementStyle,
+  kind: NonNullable<Token['literal']>['kind'],
+): Token[] {
+  const literal = { kind };
+  return Array.from(graphemes.segment(node.data), ({ segment, index }) => ({
+    text: segment,
+    width: textWidth(segment, measurement),
+    start: { node, offset: index },
+    end: { node, offset: index + segment.length },
+    literal,
+  }));
+}
+
 function readRuns(
   paragraph: HTMLElement,
   paragraphStyle: CSSStyleDeclaration,
@@ -296,6 +317,16 @@ function readRuns(
       parent === paragraph ? paragraphMeasurement : measurementStyle(style);
     for (const node of parent.childNodes) {
       if (node instanceof Text) {
+        if (parent.matches('a[href]') && /^https?:\/\/\S+$/iu.test(node.data)) {
+          for (const token of literalTokens(
+            node,
+            graphemes,
+            measurement,
+            'url',
+          ))
+            push(token);
+          continue;
+        }
         for (const { text, index } of tokenize(node.data, graphemes)) {
           const start = { node, offset: index };
           const end = { node, offset: index + text.length };
@@ -331,7 +362,12 @@ function readRuns(
       }
       if (!(node instanceof Element)) continue;
       if (node.matches(excluded)) return false;
-      if (node.matches('br')) endRun();
+      // A block image already starts and ends a line, even inside a paragraph.
+      if (
+        node.matches('br') ||
+        (node.matches('img') && getComputedStyle(node).display === 'block')
+      )
+        endRun();
       else if (
         node.matches(atomicTags) ||
         (node.matches(inlineTags) &&
@@ -345,6 +381,19 @@ function readRuns(
         const { whiteSpace } = element.style;
         element.style.whiteSpace = 'nowrap';
         const boxes = [...node.getClientRects()];
+        const codeText =
+          node.matches('code') &&
+          node.childNodes.length === 1 &&
+          node.firstChild instanceof Text &&
+          node.firstChild.length
+            ? node.firstChild
+            : undefined;
+        let codeBounds: DOMRect | undefined;
+        if (codeText) {
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          codeBounds = range.getBoundingClientRect();
+        }
         element.style.whiteSpace = whiteSpace;
         const first = boxes[0];
         if (
@@ -380,6 +429,30 @@ function readRuns(
           ? footnote.getBoundingClientRect().left - box.left
           : 0;
         const position = { node };
+        if (codeText && codeBounds) {
+          const fragments = literalTokens(
+            codeText,
+            graphemes,
+            measurementStyle(getComputedStyle(node)),
+            'code',
+          );
+          const first = fragments[0]!;
+          const last = fragments[fragments.length - 1]!;
+          // Keep the code's padding and generated backticks at its outer edges.
+          first.start = position;
+          first.codeDecoration = codeBounds.left - box.left;
+          last.end = position;
+          last.codeDecoration =
+            (last.codeDecoration ?? 0) +
+            box.left +
+            box.width -
+            codeBounds.right;
+          for (const fragment of fragments) {
+            fragment.width += fragment.codeDecoration ?? 0;
+            push(fragment);
+          }
+          continue;
+        }
         push({
           text: '\uFFFC',
           width: box.width,
@@ -514,14 +587,17 @@ function measureInBrowser(runs: Run[], punctuationOnly = false): Run[] {
       if (
         punctuationOnly &&
         token.annotation !== 'footnote' &&
-        !punctuation.test(token.text)
+        (token.literal?.kind === 'code' || !punctuation.test(token.text))
       )
         continue;
-      if (!('offset' in token.start)) {
+      if (!('offset' in token.start) && token.literal?.kind !== 'code') {
         sources.set(token, token.start.node);
         continue;
       }
-      const parent = token.start.node.parentElement!;
+      const parent =
+        'offset' in token.start
+          ? token.start.node.parentElement!
+          : token.start.node;
       let byText = probes.get(parent);
       if (!byText) {
         byText = new Map();
@@ -555,7 +631,9 @@ function measureInBrowser(runs: Run[], punctuationOnly = false): Run[] {
     hardBreak,
     tokens: tokens.map((token) => {
       const source = sources.get(token);
-      return source ? { ...token, width: widths.get(source)! } : token;
+      return source
+        ? { ...token, width: widths.get(source)! + (token.codeDecoration ?? 0) }
+        : token;
     }),
   }));
 }

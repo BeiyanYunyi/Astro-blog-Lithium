@@ -5,6 +5,8 @@ export interface ChineseLayoutToken {
   ink?: { left: number; right: number };
   /** Inline annotations share the preceding token's line. */
   annotation?: 'script' | 'footnote';
+  /** Fragments of the same code span or displayed URL share this object. */
+  literal?: { kind: 'code' | 'url' };
   /**
    * A discretionary break after this token inside a word. `width` is the
    * hyphen added at the end of the line, 0 after an explicit hyphen.
@@ -90,26 +92,33 @@ const epsilon = 1e-6;
 // The parameters of typeset's common.py and full.py (TeX82 values).
 const linePenalty = 10;
 const hyphenPenalty = 50;
+const emergencyBreakPenalty = 200;
 // typeset.py's penalty for a lone last word or character.
 const runtPenalty = 50;
 const infiniteBadness = 10000;
 const doubleHyphenDemerits = 3000; // alpha
 const adjacentDemerits = 3000; // gamma
 
+function layoutText(token: ChineseLayoutToken) {
+  return token.literal?.kind === 'code' ? '\uFFFC' : token.text;
+}
+
 function canBreakAfter(
-  left: string,
-  right: ChineseLayoutToken,
+  leftToken: ChineseLayoutToken,
+  rightToken: ChineseLayoutToken,
   hasSpace: boolean,
 ): boolean {
+  const left = layoutText(leftToken);
+  const right = layoutText(rightToken);
   if (
-    right.annotation ||
+    rightToken.annotation ||
     prohibitedAtEnd.test(left) ||
-    prohibitedAtStart.test(right.text) ||
+    prohibitedAtStart.test(right) ||
     noBreakAtEnd.test(left) ||
-    noBreakAtStart.test(right.text) ||
-    (!hasSpace && westernAtEnd.test(left) && westernAtStart.test(right.text)) ||
-    (/[-+±−－＋\p{Sc}]$/u.test(left) && /^\p{Number}/u.test(right.text)) ||
-    (/\p{Number}$/u.test(left) && /^\p{Sc}/u.test(right.text))
+    noBreakAtStart.test(right) ||
+    (!hasSpace && westernAtEnd.test(left) && westernAtStart.test(right)) ||
+    (/[-+±−－＋\p{Sc}]$/u.test(left) && /^\p{Number}/u.test(right)) ||
+    (/\p{Number}$/u.test(left) && /^\p{Sc}/u.test(right))
   ) {
     return false;
   }
@@ -117,8 +126,8 @@ function canBreakAfter(
   return (
     hasSpace ||
     ideographic.test(left) ||
-    ideographic.test(right.text) ||
-    fullWidthOpening.test(right.text) ||
+    ideographic.test(right) ||
+    fullWidthOpening.test(right) ||
     fullWidthTrailingSpace.test(left) ||
     fullWidthPunctuation.test(left) ||
     /[…‥—–]$/u.test(left)
@@ -132,13 +141,16 @@ function punctuationTrim(
 ): number {
   // Half-width fallback glyphs and punctuation already narrowed by the font
   // may have no extra sidebearing to remove.
-  return pattern.test(token.text) ? Math.max(0, token.width - em / 2) : 0;
+  return !token.literal && pattern.test(token.text)
+    ? Math.max(0, token.width - em / 2)
+    : 0;
 }
 
 function quoteCell(
   token: ChineseLayoutToken,
   hanWidth: number,
 ): QuoteCell | undefined {
+  if (token.literal) return undefined;
   const opening = openingQuote.test(token.text);
   if (!opening && !closingQuote.test(token.text)) return undefined;
   const face = Math.min(token.width, hanWidth / 2);
@@ -178,17 +190,25 @@ function gapBetween(
   const left = tokens[index]!;
   const right = tokens[index + 1];
   if (!right) return emptyGlue;
+  if (left.literal && left.literal === right.literal) {
+    return left.literal.kind === 'code'
+      ? emptyGlue
+      : { ...emptyGlue, stretch: em / 24, cappedStretch: em / 24 };
+  }
   if (pairCompression !== undefined)
     return { ...emptyGlue, width: -pairCompression };
   if (right.annotation) return emptyGlue;
 
-  const before = left.text === ' ' ? tokens[index - 1]?.text : left.text;
+  const leftText = layoutText(left);
+  const rightText = layoutText(right);
+  const previous = tokens[index - 1];
+  const before = leftText === ' ' && previous ? layoutText(previous) : leftText;
   if (
     before &&
-    ((eastAsianLetter.test(before) && westernAtStart.test(right.text)) ||
-      (westernAtEnd.test(before) && eastAsianLetter.test(right.text)))
+    ((eastAsianLetter.test(before) && westernAtStart.test(rightText)) ||
+      (westernAtEnd.test(before) && eastAsianLetter.test(rightText)))
   ) {
-    const existing = left.text === ' ' ? left.width : 0;
+    const existing = leftText === ' ' ? left.width : 0;
     return {
       width: hanWidth / 4 - existing,
       stretch: hanWidth / 4,
@@ -197,15 +217,15 @@ function gapBetween(
     };
   }
 
-  if (left.text === ' ') {
+  if (leftText === ' ') {
     return { ...emptyGlue, stretch: left.width / 2, shrink: left.width / 3 };
   }
 
   if (
-    right.text === ' ' ||
-    noBreakAtEnd.test(left.text) ||
-    noBreakAtStart.test(right.text) ||
-    (westernAtEnd.test(left.text) && westernAtStart.test(right.text))
+    rightText === ' ' ||
+    noBreakAtEnd.test(leftText) ||
+    noBreakAtStart.test(rightText) ||
+    (westernAtEnd.test(leftText) && westernAtStart.test(rightText))
   ) {
     return emptyGlue;
   }
@@ -213,31 +233,31 @@ function gapBetween(
   if (punctuationSpace >= em / 8) {
     const compressed = Math.min(em / 2, punctuationSpace);
     const punctuationPair =
-      (fullWidthOpening.test(left.text) ||
-        fullWidthTrailingSpace.test(left.text) ||
-        fullWidthPunctuation.test(left.text)) &&
-      (fullWidthOpening.test(right.text) ||
-        fullWidthTrailingSpace.test(right.text) ||
-        fullWidthPunctuation.test(right.text));
+      (fullWidthOpening.test(leftText) ||
+        fullWidthTrailingSpace.test(leftText) ||
+        fullWidthPunctuation.test(leftText)) &&
+      (fullWidthOpening.test(rightText) ||
+        fullWidthTrailingSpace.test(rightText) ||
+        fullWidthPunctuation.test(rightText));
     if (punctuationPair) {
       return { ...emptyGlue, width: -compressed };
     }
   }
 
-  if (prohibitedAtEnd.test(left.text) || prohibitedAtStart.test(right.text)) {
+  if (prohibitedAtEnd.test(leftText) || prohibitedAtStart.test(rightText)) {
     return emptyGlue;
   }
 
   if (
-    (left.text === '\ufffc' &&
+    (leftText === '\ufffc' &&
       !left.annotation &&
-      eastAsianLetter.test(right.text)) ||
-    (eastAsianLetter.test(left.text) && right.text === '\ufffc')
+      eastAsianLetter.test(rightText)) ||
+    (eastAsianLetter.test(leftText) && rightText === '\ufffc')
   ) {
     return { ...emptyGlue, width: em / 8, stretch: em / 8, shrink: em / 16 };
   }
 
-  if (ideographic.test(left.text) || ideographic.test(right.text)) {
+  if (ideographic.test(leftText) || ideographic.test(rightText)) {
     return {
       width: 0,
       stretch: em / 12,
@@ -255,18 +275,27 @@ function breakpoints(
 ): Breakpoint[] {
   const points: Breakpoint[] = [];
   let next = 0;
-  while (tokens[next]?.text === ' ') next++;
+  while (tokens[next]?.text === ' ' && !tokens[next]?.literal) next++;
   const plain = { penalty: 0, width: 0, flagged: false };
   points.push({ end: 0, next, ...plain });
 
   for (let index = next; index < tokens.length; index = next) {
     const end = index + 1;
     next = end;
-    while (tokens[next]?.text === ' ') next++;
+    while (tokens[next]?.text === ' ' && !tokens[next]?.literal) next++;
 
     const left = tokens[index]!;
     const right = tokens[next];
-    if (!right || canBreakAfter(left.text, right, next > end)) {
+    if (left.literal && left.literal === right?.literal) {
+      const preferred =
+        left.literal.kind === 'code' || /[\s/?&#=,;-]$/u.test(left.text);
+      points.push({
+        end,
+        next,
+        ...plain,
+        penalty: preferred ? 0 : emergencyBreakPenalty,
+      });
+    } else if (!right || canBreakAfter(left, right, next > end)) {
       points.push({ end, next, ...plain });
     } else if (
       left.hyphen &&
@@ -497,6 +526,7 @@ export function layoutChineseParagraph(
     (token, index) =>
       quoteCells[index] !== undefined ||
       (token.ink !== undefined &&
+        !token.literal &&
         !token.annotation &&
         adjacentPunctuation.test(token.text) &&
         token.width >= (hanWidth * 3) / 4),
@@ -509,7 +539,7 @@ export function layoutChineseParagraph(
   );
   const compressiblePairs = tokens.map((token, index) => {
     const next = tokens[index + 1];
-    if (!next) return undefined;
+    if (!next || token.literal || next.literal) return undefined;
     const leftFootnote = token.annotation === 'footnote';
     const rightFootnote = next.annotation === 'footnote';
     if (
