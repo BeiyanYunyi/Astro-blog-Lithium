@@ -186,6 +186,13 @@ test('spaces percent and plus next to Han without opening gaps within Western te
   assert.deepEqual(layout('增长+5%', 240)[0]?.adjustments, [0, 4, 0, 0, 0]);
 });
 
+test('spaces a backslash escape after Han and keeps the escape together', () => {
+  assert.deepEqual(
+    layout('将\\u0020', 240)[0]?.adjustments,
+    [4, 0, 0, 0, 0, 0, 0],
+  );
+});
+
 test('bounds explicit and implicit mixed-script spacing and varies it per line', () => {
   const sample = '甲 A乙 BC丙 D丁 Foo戊 Bar己 Q庚辛壬癸';
   const latin = /^[A-Za-z]/;

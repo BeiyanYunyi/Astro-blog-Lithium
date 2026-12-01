@@ -379,7 +379,7 @@ function readRuns(
         // the line.
         const element = node as HTMLElement;
         const { whiteSpace } = element.style;
-        element.style.whiteSpace = 'nowrap';
+        element.style.whiteSpace = node.matches('code') ? 'pre' : 'nowrap';
         const boxes = [...node.getClientRects()];
         const codeText =
           node.matches('code') &&
@@ -438,7 +438,7 @@ function readRuns(
           );
           const first = fragments[0]!;
           const last = fragments[fragments.length - 1]!;
-          // Keep the code's padding and generated backticks at its outer edges.
+          // Keep the code's padding at its outer edges.
           first.start = position;
           first.codeDecoration = codeBounds.left - box.left;
           last.end = position;
@@ -498,9 +498,7 @@ function spacedText(
   const node = document.createElement('span');
   node.className = 'blog-letter-spacing';
   node.style.setProperty('--blog-letter-spacing', `${baseSpacing + amount}px`);
-  // Inline letter spacing also advances the last glyph. Keep the original
-  // spacing at the end of the span so only its internal gaps are adjusted.
-  node.style.setProperty('--blog-letter-spacing-end', `${-amount}px`);
+  // The final glyph carries its trailing adjustment into native selections.
   node.textContent = start.node.data.slice(start.offset, endOffset);
   return { node, position: start, side: 'before', endOffset };
 }
@@ -653,18 +651,36 @@ function planRuns(
       const lines = layoutChineseParagraph(tokens, width, em, hanWidth);
       if (!lines) return;
       for (const [index, line] of lines.entries()) {
+        // Within one text node, put the inter-character advance on the
+        // preceding glyph so native selection also covers quote alignment.
+        for (let i = 1; i < line.beforeAdjustments.length; i++) {
+          const before = line.beforeAdjustments[i]!;
+          if (!before) continue;
+          const previous = tokens[line.start + i - 1]!.end;
+          const current = tokens[line.start + i]!.start;
+          if (
+            'offset' in previous &&
+            'offset' in current &&
+            previous.node === current.node &&
+            previous.offset === current.offset
+          ) {
+            line.adjustments[i - 1] = line.adjustments[i - 1]! + before;
+            line.beforeAdjustments[i] = 0;
+          }
+        }
         for (let index = 0; index < line.adjustments.length; index++) {
           const token = tokens[line.start + index]!;
           const before = line.beforeAdjustments[index]!;
           if (before) edits.push(spacing(token.start, 'before', before));
           const amount = line.adjustments[index]!;
-          if (mergeSpacing && amount && hanGrapheme.test(token.text)) {
-            const { start } = token;
-            let end = token.end;
-            if ('offset' in start && 'offset' in end) {
+          const { start } = token;
+          let end = token.end;
+          if (mergeSpacing && amount && 'offset' in start && 'offset' in end) {
+            let offset = start.offset;
+            if (hanGrapheme.test(token.text)) {
               while (
                 index + 1 < line.adjustments.length &&
-                line.adjustments[index] === amount &&
+                line.adjustments[index + 1] === amount &&
                 !line.beforeAdjustments[index + 1]
               ) {
                 const next = tokens[line.start + index + 1]!;
@@ -679,24 +695,31 @@ function planRuns(
                 index++;
                 end = next.end;
               }
-              if (end !== token.end) {
-                const parent = start.node.parentElement!;
-                let base = baseSpacings.get(parent);
-                if (base === undefined) {
-                  base =
-                    Number.parseFloat(getComputedStyle(parent).letterSpacing) ||
-                    0;
-                  baseSpacings.set(parent, base);
-                }
-                edits.push(spacedText(start, end.offset, base, amount));
-              }
+            } else {
+              // Adjust only the final grapheme to preserve spacing within words.
+              offset =
+                segmenter!
+                  .segment(token.text)
+                  .containing(token.text.length - 1)!.index + start.offset;
             }
-          }
-          const after = line.adjustments[index]!;
-          if (after)
+            const parent = start.node.parentElement!;
+            let base = baseSpacings.get(parent);
+            if (base === undefined) {
+              base =
+                Number.parseFloat(getComputedStyle(parent).letterSpacing) || 0;
+              baseSpacings.set(parent, base);
+            }
             edits.push(
-              spacing(tokens[line.start + index]!.end, 'after', after),
+              spacedText(
+                { node: start.node, offset },
+                end.offset,
+                base,
+                amount,
+              ),
             );
+            continue;
+          }
+          if (amount) edits.push(spacing(token.end, 'after', amount));
         }
         const end = tokens[line.end - 1]!.end;
         if (line.hyphenated) edits.push(hyphen(end));
@@ -1063,7 +1086,7 @@ export function setupBlogTypography(popover?: HTMLElement) {
         selection.getRangeAt(index),
       );
       for (const paragraph of paragraphs.keys()) {
-        if (!paragraph.classList.contains('blog-typeset')) continue;
+        if (!paragraph.matches('.blog-typeset:not(:has(code))')) continue;
         const overlapping = ranges.filter((range) =>
           range.intersectsNode(paragraph),
         );

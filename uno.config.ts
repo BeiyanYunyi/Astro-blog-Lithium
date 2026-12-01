@@ -41,6 +41,8 @@ export default defineConfig({
     presetAttributify(),
     presetTypography({
       cssExtend: {
+        'code::before': { content: 'none' },
+        'code::after': { content: 'none' },
         'blockquote *::before, blockquote *::after': {
           content: 'none',
         },
@@ -98,10 +100,8 @@ export default defineConfig({
       '[--blog-selection-color:color-mix(in_srgb,gray_30%,transparent)]',
     'blog-typeset-list-text': '[@media_screen]:block',
     'blog-typeset-wrap': '[@media_screen]:[overflow-wrap:anywhere]',
-    'blog-letter-spacing': [
+    'blog-letter-spacing':
       '[@media_screen]:[letter-spacing:var(--blog-letter-spacing)]',
-      '[@media_screen]:[margin-inline-end:var(--blog-letter-spacing-end)]',
-    ],
     'blog-typeset': [
       '[@media_screen]:!whitespace-nowrap',
       '[@media_screen]:[text-autospace:no-autospace]',
@@ -109,10 +109,10 @@ export default defineConfig({
       '[@media_screen]:[font-kerning:none]',
       '[@media_screen]:[text-spacing-trim:space-all]',
       '[@media_screen]:[&_code]:!whitespace-pre',
-      // Hide the native background before selectionchange can paint a band.
-      // Match the painter's WebKit feature check and keep forced colors native.
-      '[@supports_not_(color:-apple-system-selected-content-background)]:[@media_screen_and_(forced-colors:none)]:[&::selection]:[background-color:transparent]',
-      '[@supports_not_(color:-apple-system-selected-content-background)]:[@media_screen_and_(forced-colors:none)]:[&_*::selection]:[background-color:transparent]',
+      // Code's opaque box and padding need the browser's native selection.
+      // Keep this selector in sync with the paragraph selection painter.
+      '[@supports_not_(color:-apple-system-selected-content-background)]:[@media_screen_and_(forced-colors:none)]:[&:not(:has(code))::selection]:[background-color:transparent]',
+      '[@supports_not_(color:-apple-system-selected-content-background)]:[@media_screen_and_(forced-colors:none)]:[&:not(:has(code))_*::selection]:[background-color:transparent]',
     ],
   },
   layers: { shortcuts: -1 },

@@ -57,10 +57,11 @@ const helpId = `pretext-help-${crypto.randomUUID()}`;
   );
   const storageKey = 'blog-pretext-enabled';
   let stopTypography: (() => void) | undefined;
-  let enabled: boolean;
+  let enabled: boolean | undefined;
 
   function applyPreference(next: boolean) {
     if (enabled === next) return;
+    if (enabled !== undefined) document.getSelection()?.removeAllRanges();
     enabled = next;
     document.documentElement.toggleAttribute(
       'data-browser-typography',
