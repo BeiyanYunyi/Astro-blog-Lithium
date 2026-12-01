@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { setupBlogTypography } from '@utils/blogTypography';
+
   type Footnote = {
     reference: HTMLAnchorElement;
     source: Element;
@@ -53,25 +55,27 @@
 
     const controller = new AbortController();
     const { signal } = controller;
-    let setupTypography:
-      | typeof import('@utils/blogTypography').setupBlogTypography
-      | undefined;
     let stopTypography: (() => void) | undefined;
     const typeset = () => {
-      if (popover.matches(':popover-open'))
-        stopTypography = setupTypography?.(popover);
+      if (
+        popover.matches(':popover-open') &&
+        !document.documentElement.hasAttribute('data-browser-typography')
+      )
+        stopTypography = setupBlogTypography(popover);
     };
     const resetTypography = () => {
       stopTypography?.();
       stopTypography = undefined;
     };
-    if (new URLSearchParams(window.location.search).has('pretext')) {
-      void import('@utils/blogTypography').then(({ setupBlogTypography }) => {
-        if (signal.aborted) return;
-        setupTypography = setupBlogTypography;
+    document.addEventListener(
+      'blog-typography-change',
+      () => {
+        resetTypography();
         typeset();
-      });
-    }
+        position();
+      },
+      { signal },
+    );
 
     function renderContent(footnote: Footnote) {
       const content = footnote.source.cloneNode(true) as HTMLElement;

@@ -55,9 +55,11 @@ const toc = headingsToToc(headings);
           class="mb-2"
         />
         <h1 class="mb-6">{title}</h1>
+        <BlogTypography />
       </header>
       <slot />
       <ArticleTags tag={frontmatter.tag} />
+      <BlogTypography />
     </article>
     {toc && (
       <aside class="hidden lg:block mt-4 lg:(mt-0 ml-4) flex-shrink-0" id="toc">
@@ -69,5 +71,4 @@ const toc = headingsToToc(headings);
     )}
     {toc && <TocHighlight headings={headings} client:only="svelte" />}
   </div>
-  <BlogTypography />
 </BaseLayout>

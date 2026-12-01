@@ -51,11 +51,13 @@ const toc = headingsToToc(headings);
             <ArticleTime slug={slug} date={date} class="mb-2" />
             <h1 class="mb-6">{title}</h1>
             <ArticleTags tag={tag} />
+            <BlogTypography />
           </div>
         </header>
         <div class="p-6" data-blog-typography>
           <slot />
           <ArticleTags tag={tag} />
+          <BlogTypography />
         </div>
       </article>
       <div class="prose prose-neutral min-w-0 dark:prose-invert max-w-none my-4">
@@ -81,11 +83,23 @@ const toc = headingsToToc(headings);
     )}
     {toc && <TocHighlight headings={headings} client:only="svelte" />}
   </div>
-  <BlogTypography />
   <script>
     import getWordCount from '@utils/getWordCount';
 
-    const content = document.querySelector('article.prose')?.textContent || '';
+    const article = document.querySelector('article.prose')!;
+    const articleText = document.createTreeWalker(
+      article,
+      NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT,
+      (node) => {
+        if (node instanceof Element)
+          return node.hasAttribute('data-typography-control')
+            ? NodeFilter.FILTER_REJECT
+            : NodeFilter.FILTER_SKIP;
+        return NodeFilter.FILTER_ACCEPT;
+      },
+    );
+    let content = '';
+    while (articleText.nextNode()) content += articleText.currentNode.nodeValue;
     const wordCount = getWordCount(content);
     document.getElementById('wordCount')!.innerHTML = `${wordCount.words} 字`;
     document.getElementById('approxTime')!.innerHTML = wordCount.time;

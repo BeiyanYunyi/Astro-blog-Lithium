@@ -1,7 +1,126 @@
+---
+const helpId = `pretext-help-${crypto.randomUUID()}`;
+---
+
+<div hidden data-typography-control class="mt-3 text-sm">
+  <div class="inline-flex items-center gap-1">
+    <label class="inline-flex min-h-8 select-none cursor-pointer items-center gap-2 font-medium">
+      <input
+        type="checkbox"
+        role="switch"
+        checked
+        class="peer sr-only"
+        aria-describedby={helpId}
+      />
+      <span
+        aria-hidden="true"
+        class="relative h-5 w-9 rounded-full bg-neutral-500 peer-checked:bg-blue-600 dark:peer-checked:bg-blue-500 peer-focus-visible:(outline-2 outline-solid outline-blue-500 outline-offset-2) after:(absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white shadow-sm content-empty) peer-checked:after:translate-x-4 motion-safe:after:transition-transform"
+      ></span>
+      Pretext
+    </label>
+    <div data-typography-help>
+      <button
+        type="button"
+        aria-label="Pretext排版说明"
+        aria-describedby={helpId}
+        popovertarget={helpId}
+        popovertargetaction="show"
+        class="flex h-8 w-8 appearance-none items-center justify-center rounded-full bg-transparent text-neutral-500 hover:text-blue-600 dark:(text-neutral-400 hover:text-blue-400) focus-visible:(outline-2 outline-solid outline-blue-500)"
+      >
+        <span
+          aria-hidden="true"
+          class="i-ion:help-circle-outline text-lg"
+        ></span>
+      </button>
+      <div
+        id={helpId}
+        role="tooltip"
+        popover="auto"
+        class="fixed inset-auto m-0 w-56 max-w-[calc(100vw-1rem)] rounded-lg border border-solid border-neutral-200 bg-white px-3 py-2 text-sm leading-relaxed text-neutral-800 shadow-md [position-area:bottom_span-right] [position-try-fallbacks:flip-block,flip-inline] dark:(border-neutral-600 bg-neutral-800 text-neutral-100)"
+      >
+        <p class="m-0">
+          开启后，Pretext会为中文段落调整断行和字距。关闭后使用浏览器排版。
+        </p>
+      </div>
+    </div>
+  </div>
+</div>
+
 <script>
-  if (new URLSearchParams(window.location.search).has('pretext')) {
-    void import('@utils/blogTypography').then(({ setupBlogTypography }) => {
-      setupBlogTypography();
+  import { setupBlogTypography } from '@utils/blogTypography';
+
+  const controls = document.querySelectorAll<HTMLElement>(
+    '[data-typography-control]',
+  );
+  const switches = Array.from(controls, (control) =>
+    control.querySelector('input')!,
+  );
+  const storageKey = 'blog-pretext-enabled';
+  let stopTypography: (() => void) | undefined;
+  let enabled: boolean;
+
+  function applyPreference(next: boolean) {
+    if (enabled === next) return;
+    enabled = next;
+    document.documentElement.toggleAttribute(
+      'data-browser-typography',
+      !enabled,
+    );
+    stopTypography?.();
+    stopTypography = enabled ? setupBlogTypography() : undefined;
+    for (const input of switches) input.checked = enabled;
+    document.dispatchEvent(new Event('blog-typography-change'));
+  }
+
+  let initial = true;
+  try {
+    initial = localStorage.getItem(storageKey) !== 'false';
+  } catch {
+    // Storage can be unavailable when the browser blocks site data.
+  }
+  applyPreference(initial);
+
+  for (const input of switches) {
+    input.addEventListener('change', () => {
+      applyPreference(input.checked);
+      try {
+        localStorage.setItem(storageKey, String(enabled));
+      } catch {
+        // The switch still applies to the current page.
+      }
     });
+  }
+
+  window.addEventListener('storage', (event) => {
+    if (
+      event.storageArea === localStorage &&
+      (event.key === storageKey || event.key === null)
+    )
+      applyPreference(event.newValue !== 'false');
+  });
+
+  for (const control of controls) {
+    const help = control.querySelector<HTMLElement>('[data-typography-help]')!;
+    const button = help.querySelector('button')!;
+    const tip = help.querySelector<HTMLElement>('[popover]')!;
+    let stopTipTypography: (() => void) | undefined;
+    const updateTipTypography = () => {
+      stopTipTypography?.();
+      stopTipTypography =
+        enabled && tip.matches(':popover-open')
+          ? setupBlogTypography(tip)
+          : undefined;
+    };
+    tip.addEventListener('toggle', updateTipTypography);
+    document.addEventListener('blog-typography-change', updateTipTypography);
+    const show = () => tip.showPopover({ source: button });
+    const hideIfIdle = () => {
+      if (!help.matches(':hover, :focus-within')) tip.hidePopover();
+    };
+    help.addEventListener('pointerenter', show);
+    help.addEventListener('pointerleave', hideIfIdle);
+    button.addEventListener('focus', show);
+    button.addEventListener('blur', () => queueMicrotask(hideIfIdle));
+    control.hidden = false;
   }
 </script>
