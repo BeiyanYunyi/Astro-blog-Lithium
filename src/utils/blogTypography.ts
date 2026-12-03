@@ -18,7 +18,6 @@ type Edit = {
   node: HTMLElement;
   position: Position;
   side: 'before' | 'after';
-  endOffset?: number;
 };
 type Run = { tokens: Token[]; hardBreak: Position | undefined };
 type MeasurementStyle = {
@@ -35,7 +34,6 @@ type Paragraph = {
 };
 
 const han = /\p{Script=Han}/u;
-const hanGrapheme = /^\p{Unified_Ideograph}\p{Variation_Selector}*$/u;
 const eastAsian =
   /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
 const punctuation = /^[\p{Punctuation}－～]\p{Variation_Selector}*$/u;
@@ -489,20 +487,6 @@ function spacing(position: Position, side: Edit['side'], amount: number): Edit {
   return { node, position, side };
 }
 
-function spacedText(
-  start: { node: Text; offset: number },
-  endOffset: number,
-  baseSpacing: number,
-  amount: number,
-): Edit {
-  const node = document.createElement('span');
-  node.className = 'blog-letter-spacing';
-  node.style.setProperty('--blog-letter-spacing', `${baseSpacing + amount}px`);
-  // The final glyph carries its trailing adjustment into native selections.
-  node.textContent = start.node.data.slice(start.offset, endOffset);
-  return { node, position: start, side: 'before', endOffset };
-}
-
 function hyphen(position: Position): Edit {
   const node = document.createElement('span');
   // Generated content is neither copied nor part of the text.
@@ -520,20 +504,16 @@ function lineBreak(position: Position): Edit {
 }
 
 function applyEdits(edits: Edit[]) {
-  const textEdits = new Map<
-    Text,
-    { offset: number; endOffset: number; node: Node }[]
-  >();
+  const textEdits = new Map<Text, { offset: number; node: Node }[]>();
   const afterElement = new Map<Element, Node>();
   const added: Node[] = [];
-  for (const { node, position, side, endOffset } of edits) {
+  for (const { node, position, side } of edits) {
     node.setAttribute('data-blog-typeset-edit', '');
     added.push(node);
     if ('offset' in position) {
       const edits = textEdits.get(position.node) ?? [];
       edits.push({
         offset: position.offset,
-        endOffset: endOffset ?? position.offset,
         node,
       });
       textEdits.set(position.node, edits);
@@ -551,16 +531,14 @@ function applyEdits(edits: Edit[]) {
     originals.set(text, text.data);
     const fragment = document.createDocumentFragment();
     let start = 0;
-    for (const { offset, endOffset, node } of edits.sort(
-      (a, b) => a.offset - b.offset,
-    )) {
+    for (const { offset, node } of edits.sort((a, b) => a.offset - b.offset)) {
       if (offset > start) {
         const chunk = document.createTextNode(text.data.slice(start, offset));
         fragment.append(chunk);
         added.push(chunk);
       }
       fragment.append(node);
-      start = endOffset;
+      start = offset;
     }
     if (start < text.length) {
       const rest = document.createTextNode(text.data.slice(start));
@@ -636,23 +614,15 @@ function measureInBrowser(runs: Run[], punctuationOnly = false): Run[] {
   }));
 }
 
-function planRuns(
-  runs: Run[],
-  width: number,
-  em: number,
-  hanWidth: number,
-  mergeSpacing: boolean,
-) {
+function planRuns(runs: Run[], width: number, em: number, hanWidth: number) {
   const edits: Edit[] = [];
   const lineEnds: { node: HTMLElement; justified: boolean }[] = [];
-  const baseSpacings = new Map<Element, number>();
   for (const { tokens, hardBreak } of runs) {
     if (tokens.length) {
       const lines = layoutChineseParagraph(tokens, width, em, hanWidth);
       if (!lines) return;
       for (const [index, line] of lines.entries()) {
-        // Within one text node, put the inter-character advance on the
-        // preceding glyph so native selection also covers quote alignment.
+        // Combine adjustments at the same text boundary into one gap.
         for (let i = 1; i < line.beforeAdjustments.length; i++) {
           const before = line.beforeAdjustments[i]!;
           if (!before) continue;
@@ -673,52 +643,6 @@ function planRuns(
           const before = line.beforeAdjustments[index]!;
           if (before) edits.push(spacing(token.start, 'before', before));
           const amount = line.adjustments[index]!;
-          const { start } = token;
-          let end = token.end;
-          if (mergeSpacing && amount && 'offset' in start && 'offset' in end) {
-            let offset = start.offset;
-            if (hanGrapheme.test(token.text)) {
-              while (
-                index + 1 < line.adjustments.length &&
-                line.adjustments[index + 1] === amount &&
-                !line.beforeAdjustments[index + 1]
-              ) {
-                const next = tokens[line.start + index + 1]!;
-                if (
-                  !hanGrapheme.test(next.text) ||
-                  !('offset' in next.start) ||
-                  !('offset' in next.end) ||
-                  next.start.node !== start.node ||
-                  next.start.offset !== end.offset
-                )
-                  break;
-                index++;
-                end = next.end;
-              }
-            } else {
-              // Adjust only the final grapheme to preserve spacing within words.
-              offset =
-                segmenter!
-                  .segment(token.text)
-                  .containing(token.text.length - 1)!.index + start.offset;
-            }
-            const parent = start.node.parentElement!;
-            let base = baseSpacings.get(parent);
-            if (base === undefined) {
-              base =
-                Number.parseFloat(getComputedStyle(parent).letterSpacing) || 0;
-              baseSpacings.set(parent, base);
-            }
-            edits.push(
-              spacedText(
-                { node: start.node, offset },
-                end.offset,
-                base,
-                amount,
-              ),
-            );
-            continue;
-          }
           if (amount) edits.push(spacing(token.end, 'after', amount));
         }
         const end = tokens[line.end - 1]!.end;
@@ -733,7 +657,7 @@ function planRuns(
     if (hardBreak) edits.push(lineBreak(hardBreak));
   }
   if (!edits.length) return;
-  return { edits, lineEnds, merged: baseSpacings.size > 0 };
+  return { edits, lineEnds };
 }
 
 function layoutMetrics(
@@ -757,8 +681,7 @@ function measureLineEnds(
   let misalignment = 0;
   for (const { node, justified } of plan.lineEnds) {
     const offset = node.getBoundingClientRect().right - right;
-    if (offset > 1 || (plan.merged && justified && Math.abs(offset) > 0.5))
-      return undefined;
+    if (offset > 1) return undefined;
     if (justified) misalignment = Math.max(misalignment, Math.abs(offset));
   }
   return misalignment;
@@ -796,9 +719,8 @@ function typeset(paragraph: HTMLElement, state: Paragraph) {
   /** Render, rejecting overflow, and report how far justified lines miss the edge. */
   const render = (
     runs: Run[],
-    mergeSpacing = true,
   ): { restore: () => void; misalignment: number } | undefined => {
-    const plan = planRuns(runs, state.width, em, hanWidth, mergeSpacing);
+    const plan = planRuns(runs, state.width, em, hanWidth);
     if (!plan) return undefined;
     const restore = applyEdits(plan.edits);
     const misalignment = measureLineEnds(
@@ -809,8 +731,7 @@ function typeset(paragraph: HTMLElement, state: Paragraph) {
     );
     if (misalignment !== undefined) return { restore, misalignment };
     restore();
-    // Keep explicit gaps if the browser advances inline spacing differently.
-    return plan.merged ? render(runs, false) : undefined;
+    return undefined;
   };
 
   let rendered = render(state.runs);
@@ -864,13 +785,7 @@ function typesetResized(targets: ResizeTarget[]) {
   for (const { paragraph } of measured) paragraph.classList.add('blog-typeset');
   const planned = measured.map((target) => ({
     ...target,
-    plan: planRuns(
-      target.runs,
-      target.state.width,
-      target.em,
-      target.hanWidth,
-      true,
-    ),
+    plan: planRuns(target.runs, target.state.width, target.em, target.hanWidth),
   }));
   const rendered = planned.map((target) => ({
     ...target,

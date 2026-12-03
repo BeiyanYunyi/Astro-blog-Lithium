@@ -57,7 +57,6 @@ export default defineConfig({
     'blog-typeset',
     'blog-typeset-wrap',
     'blog-typeset-list-text',
-    'blog-letter-spacing',
     'blog-selection-painted',
     'blog-selection-inactive',
     'print:hidden',
@@ -100,8 +99,6 @@ export default defineConfig({
       '[--blog-selection-color:color-mix(in_srgb,gray_30%,transparent)]',
     'blog-typeset-list-text': '[@media_screen]:block',
     'blog-typeset-wrap': '[@media_screen]:[overflow-wrap:anywhere]',
-    'blog-letter-spacing':
-      '[@media_screen]:[letter-spacing:var(--blog-letter-spacing)]',
     'blog-typeset': [
       '[@media_screen]:!whitespace-nowrap',
       '[@media_screen]:[text-autospace:no-autospace]',
