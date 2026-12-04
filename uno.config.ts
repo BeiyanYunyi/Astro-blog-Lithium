@@ -81,9 +81,12 @@ export default defineConfig({
       'blog-link-spacing',
       {
         content: '"\\a0"',
-        'font-size': '0',
+        // Chromium skips zero-size text when drawing the underline.
+        'font-family': 'monospace',
+        'font-size': '1px',
+        color: 'transparent',
         'letter-spacing': '0',
-        'word-spacing': 'var(--blog-link-spacing)',
+        'word-spacing': 'calc(var(--blog-link-spacing) - 1ch)',
       },
     ],
   ],
@@ -106,10 +109,8 @@ export default defineConfig({
       '[@media_screen]:[font-kerning:none]',
       '[@media_screen]:[text-spacing-trim:space-all]',
       '[@media_screen]:[&_code]:!whitespace-pre',
-      // Code's opaque box and padding need the browser's native selection.
-      // Keep this selector in sync with the paragraph selection painter.
-      '[@supports_not_(color:-apple-system-selected-content-background)]:[@media_screen_and_(forced-colors:none)]:[&:not(:has(code))::selection]:[background-color:transparent]',
-      '[@supports_not_(color:-apple-system-selected-content-background)]:[@media_screen_and_(forced-colors:none)]:[&:not(:has(code))_*::selection]:[background-color:transparent]',
+      '[@supports_not_(color:-apple-system-selected-content-background)]:[@media_screen_and_(forced-colors:none)]:[&::selection]:[background-color:transparent]',
+      '[@supports_not_(color:-apple-system-selected-content-background)]:[@media_screen_and_(forced-colors:none)]:[&_*::selection]:[background-color:transparent]',
     ],
   },
   layers: { shortcuts: -1 },

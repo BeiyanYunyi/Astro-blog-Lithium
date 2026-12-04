@@ -874,6 +874,49 @@ function selectedTextRects(range: Range, paragraph: HTMLElement) {
 }
 
 type SelectionLineBox = { top: number; height: number };
+type SelectionSpan = { left: number; right: number };
+
+function codeSelectionBackground(
+  code: HTMLElement,
+  selectedSpans: (rect: DOMRect) => SelectionSpan[],
+) {
+  const fragments = [...code.getClientRects()];
+  if (fragments.length > 1 && getComputedStyle(code).direction === 'rtl')
+    fragments.reverse();
+  const spans: SelectionSpan[] = [];
+  let offset = 0;
+  // A sliced inline background is painted on the unbroken box, then split
+  // across lines. Translate each selected fragment into that coordinate space.
+  for (const rect of fragments) {
+    for (const span of selectedSpans(rect)) {
+      const left = Math.max(span.left, rect.left);
+      const right = Math.min(span.right, rect.right);
+      if (right > left) {
+        spans.push({
+          left: offset + (left - rect.left),
+          right: offset + (right - rect.left),
+        });
+      }
+    }
+    offset += rect.width;
+  }
+
+  if (!spans.length) return;
+  const color = 'var(--blog-code-background)';
+  const stops: string[] = ['transparent 0px'];
+  let end = 0;
+  for (const { left, right } of spans.sort((a, b) => a.left - b.left)) {
+    if (right <= end) continue;
+    if (left > end) {
+      stops.push(`${color} ${end}px ${left}px`);
+      end = left;
+    }
+    stops.push(`transparent ${end}px ${right}px`);
+    end = right;
+  }
+  if (end < offset) stops.push(`${color} ${end}px`);
+  return `linear-gradient(to right, ${stops.join(', ')})`;
+}
 
 function measureSelectionLineBoxes(
   markers: HTMLElement[],
@@ -907,6 +950,7 @@ function selectionBackground(
   paragraph: HTMLElement,
   ranges: Range[],
   lineBoxCache: WeakMap<HTMLElement, SelectionLineBox[]> | undefined,
+  selectedCodeBackgrounds: Map<HTMLElement, string>,
 ) {
   const box = paragraph.getBoundingClientRect();
   const markers = [
@@ -955,12 +999,10 @@ function selectionBackground(
     }
   }
 
+  const selectedLines = new Map<(typeof lines)[number], SelectionSpan[]>();
   const layers: string[] = [];
   for (const range of ranges) {
-    const bounds = new Map<
-      (typeof lines)[number],
-      { left: number; right: number }
-    >();
+    const bounds = new Map<(typeof lines)[number], SelectionSpan>();
     for (const rect of selectedTextRects(range, paragraph)) {
       const line = lineFor(rect);
       const current = bounds.get(line);
@@ -971,13 +1013,24 @@ function selectionBackground(
         bounds.set(line, { left: rect.left, right: rect.right });
       }
     }
-    for (const [{ top, height }, { left, right }] of bounds) {
+    for (const [line, span] of bounds) {
+      const spans = selectedLines.get(line);
+      if (spans) spans.push(span);
+      else selectedLines.set(line, [span]);
+      const { left, right } = span;
       const x = left - box.left - paragraph.clientLeft;
-      const y = top - box.top - paragraph.clientTop;
+      const y = line.top - box.top - paragraph.clientTop;
       layers.push(
-        `linear-gradient(var(--blog-selection-color, Highlight) 0 0) ${x}px ${y}px / ${right - left}px ${height}px no-repeat`,
+        `linear-gradient(var(--blog-selection-color, Highlight) 0 0) ${x}px ${y}px / ${right - left}px ${line.height}px no-repeat`,
       );
     }
+  }
+  for (const code of paragraph.querySelectorAll<HTMLElement>('code')) {
+    const background = codeSelectionBackground(
+      code,
+      (rect) => selectedLines.get(lineFor(rect)) ?? [],
+    );
+    if (background) selectedCodeBackgrounds.set(code, background);
   }
   return layers.join(', ');
 }
@@ -1006,6 +1059,7 @@ export function setupBlogTypography(popover?: HTMLElement) {
       ? new WeakMap<HTMLElement, SelectionLineBox[]>()
       : undefined;
   let selectedParagraphs = new Map<HTMLElement, string>();
+  let selectedCodeBackgrounds = new Map<HTMLElement, string>();
   const updateSelectionFocus = () => {
     const inactive = !document.hasFocus();
     for (const paragraph of selectedParagraphs.keys())
@@ -1015,12 +1069,13 @@ export function setupBlogTypography(popover?: HTMLElement) {
     if (!paintSelection) return;
     const selection = document.getSelection();
     const next = new Map<HTMLElement, string>();
+    const nextCodeBackgrounds = new Map<HTMLElement, string>();
     if (selection && !selection.isCollapsed) {
       const ranges = Array.from({ length: selection.rangeCount }, (_, index) =>
         selection.getRangeAt(index),
       );
       for (const paragraph of paragraphs.keys()) {
-        if (!paragraph.matches('.blog-typeset:not(:has(code))')) continue;
+        if (!paragraph.classList.contains('blog-typeset')) continue;
         const overlapping = ranges.filter((range) =>
           range.intersectsNode(paragraph),
         );
@@ -1029,6 +1084,7 @@ export function setupBlogTypography(popover?: HTMLElement) {
           paragraph,
           overlapping,
           lineBoxCache,
+          nextCodeBackgrounds,
         );
         if (background) next.set(paragraph, background);
       }
@@ -1040,7 +1096,14 @@ export function setupBlogTypography(popover?: HTMLElement) {
       paragraph.style.setProperty('--blog-selection-background', background);
       paragraph.classList.add('blog-selection-painted');
     }
+    for (const code of selectedCodeBackgrounds.keys())
+      if (!nextCodeBackgrounds.has(code))
+        code.style.removeProperty('--blog-code-selection-background');
+    for (const [code, background] of nextCodeBackgrounds)
+      if (selectedCodeBackgrounds.get(code) !== background)
+        code.style.setProperty('--blog-code-selection-background', background);
     selectedParagraphs = next;
+    selectedCodeBackgrounds = nextCodeBackgrounds;
     updateSelectionFocus();
   };
   let frame = 0;
@@ -1124,6 +1187,8 @@ export function setupBlogTypography(popover?: HTMLElement) {
     window.removeEventListener('blur', updateSelectionFocus);
     for (const paragraph of selectedParagraphs.keys())
       clearSelectionBackground(paragraph);
+    for (const code of selectedCodeBackgrounds.keys())
+      code.style.removeProperty('--blog-code-selection-background');
     document.fonts.removeEventListener('loadingdone', refreshFonts);
     for (const [paragraph, state] of paragraphs) {
       state.restore?.();

@@ -26,8 +26,18 @@ body {
 }
 
 .prose :where(code):not(:where(.not-prose, pre *)) {
-  @apply px-[0.4rem] py-[0.2rem] m-0 text-[85%] rounded-md bg-stone-200 dark:bg-stone-700 font-mono font-normal;
+  @apply px-[0.4rem] py-[0.2rem] m-0 text-[85%] rounded-md bg-[var(--blog-code-background)] font-mono font-normal;
+  @apply [--blog-code-background:theme(colors.stone.200)] dark:[--blog-code-background:theme(colors.stone.700)];
   white-space: break-spaces;
+}
+
+@media screen and (forced-colors: none) {
+  .prose :where(code):not(:where(.not-prose, pre *)) {
+    background: var(
+      --blog-code-selection-background,
+      var(--blog-code-background)
+    );
+  }
 }
 
 .prose :where(section.footnotes):not(:where(.not-prose, pre *)) {
