@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { setupBlogTypography } from '@utils/blogTypography';
+  import { setupBlogTypography } from '@utils/loadBlogTypography';
 
   type Footnote = {
     reference: HTMLAnchorElement;
@@ -61,7 +61,7 @@
         popover.matches(':popover-open') &&
         !document.documentElement.hasAttribute('data-browser-typography')
       )
-        stopTypography = setupBlogTypography(popover);
+        stopTypography = setupBlogTypography?.(popover);
     };
     const resetTypography = () => {
       stopTypography?.();

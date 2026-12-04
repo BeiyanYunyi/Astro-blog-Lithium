@@ -29,6 +29,9 @@ image: ../../assets/OpenWeightAsBusinessModel.svg
 ---
 
 [^1]: 部分开权（或者说“看权”）：仅开放特定快照权重、官方API提供的版本与开权版本不同（目前中国所有“开源”模型都是这样）。开权版本不包含特定能力（如信息进攻，目前DeepSeek和Kimi是这样）。
+
 [^2]: 智谱大模型开放平台《[用户协议](https://docs.bigmodel.cn/cn/terms/user-agreement)》
+
 [^3]: 《[Terms of Service for Kimi OpenPlatform](https://moonshot-ai.gitbook.io/moonshot-ai/terms-and-agreement/terms-of-service-for-kimi-openplatform)》
+
 [^4]: 《[DeepSeek 开放平台服务协议](https://cdn.deepseek.com/policies/zh-CN/deepseek-open-platform-terms-of-service.html)》

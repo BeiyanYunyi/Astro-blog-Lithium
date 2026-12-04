@@ -47,7 +47,10 @@ const helpId = `pretext-help-${crypto.randomUUID()}`;
 </div>
 
 <script>
-  import { setupBlogTypography } from '@utils/blogTypography';
+  import {
+    loadBlogTypography,
+    setupBlogTypography,
+  } from '@utils/loadBlogTypography';
 
   const controls = document.querySelectorAll<HTMLElement>(
     '[data-typography-control]',
@@ -58,19 +61,34 @@ const helpId = `pretext-help-${crypto.randomUUID()}`;
   const storageKey = 'blog-pretext-enabled';
   let stopTypography: (() => void) | undefined;
   let enabled: boolean | undefined;
+  let preferenceRevision = 0;
+
+  function updateTypography() {
+    stopTypography?.();
+    stopTypography = enabled ? setupBlogTypography?.() : undefined;
+    document.dispatchEvent(new Event('blog-typography-change'));
+  }
 
   function applyPreference(next: boolean) {
     if (enabled === next) return;
     if (enabled !== undefined) document.getSelection()?.removeAllRanges();
     enabled = next;
+    const revision = ++preferenceRevision;
     document.documentElement.toggleAttribute(
       'data-browser-typography',
       !enabled,
     );
-    stopTypography?.();
-    stopTypography = enabled ? setupBlogTypography() : undefined;
     for (const input of switches) input.checked = enabled;
-    document.dispatchEvent(new Event('blog-typography-change'));
+    if (enabled && !setupBlogTypography) {
+      void loadBlogTypography().then(
+        () => {
+          if (revision === preferenceRevision) updateTypography();
+        },
+        (error) => console.error('Failed to load Pretext typography', error),
+      );
+    } else {
+      updateTypography();
+    }
   }
 
   let initial = true;
@@ -109,7 +127,7 @@ const helpId = `pretext-help-${crypto.randomUUID()}`;
       stopTipTypography?.();
       stopTipTypography =
         enabled && tip.matches(':popover-open')
-          ? setupBlogTypography(tip)
+          ? setupBlogTypography?.(tip)
           : undefined;
     };
     tip.addEventListener('toggle', updateTipTypography);

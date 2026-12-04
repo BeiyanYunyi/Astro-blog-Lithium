@@ -471,6 +471,20 @@ function readRuns(
   return splitWords(runs, words, graphemes);
 }
 
+function afterLink(position: Position): Position {
+  const { node } = position;
+  if ('offset' in position && position.offset !== position.node.length)
+    return position;
+
+  const link = node.parentElement?.closest('a');
+  if (!link) return position;
+  // The same boundary can be inside nested formatting at the end of the link.
+  for (let child: Node = node; child !== link; child = child.parentNode!) {
+    if (child.nextSibling) return position;
+  }
+  return { node: link };
+}
+
 function spacing(position: Position, side: Edit['side'], amount: number): Edit {
   const node = document.createElement('span');
   node.className = 'print:hidden';
@@ -643,12 +657,17 @@ function planRuns(runs: Run[], width: number, em: number, hanWidth: number) {
           const before = line.beforeAdjustments[index]!;
           if (before) edits.push(spacing(token.start, 'before', before));
           const amount = line.adjustments[index]!;
-          if (amount) edits.push(spacing(token.end, 'after', amount));
+          if (amount)
+            edits.push(spacing(afterLink(token.end), 'after', amount));
         }
         const end = tokens[line.end - 1]!.end;
         if (line.hyphenated) edits.push(hyphen(end));
         const justified = index < lines.length - 1;
-        const marker = justified ? lineBreak(end) : spacing(end, 'after', 0);
+        // Keep the marker after the spacing edit when both share a link boundary.
+        const markerPosition = afterLink(end);
+        const marker = justified
+          ? lineBreak(markerPosition)
+          : spacing(markerPosition, 'after', 0);
         marker.node.classList.add('blog-typeset-line-end');
         edits.push(marker);
         lineEnds.push({ node: marker.node, justified });
