@@ -1,10 +1,11 @@
 ---
 title: Agentic Coding时代，我如何抄一个产品
 date: 2026-12-04 12:20:00
-description: 从去掉中西文间的空格、交给text-autospace，到引入Pretext与Knuth–Plass全局断行，记录一次为中文博客重做网页排版的折腾过程。
+description: 为我的现代中文一简字博客引入基于Pretext与Knuth–Plass断行算法的排印模式
 tag:
   - 项目
   - 随笔
+image: ../../assets/PreTY.svg
 ---
 
 ## 需求
