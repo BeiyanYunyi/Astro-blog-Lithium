@@ -4,6 +4,7 @@ import {
   prepareWithSegments,
 } from '@chenglou/pretext';
 import {
+  fullWidthPunctuationTrim,
   layoutChineseParagraph,
   type ChineseLayoutToken,
 } from './chineseLineBreak';
@@ -13,11 +14,13 @@ type Token = ChineseLayoutToken & {
   start: Position;
   end: Position;
   codeDecoration?: number;
+  textDecoration?: string;
 };
 type Edit = {
   node: HTMLElement;
   position: Position;
   side: 'before' | 'after';
+  endOffset?: number;
 };
 type Run = { tokens: Token[]; hardBreak: Position | undefined };
 type MeasurementStyle = {
@@ -299,7 +302,7 @@ function readRuns(
     pendingSpace = undefined;
   };
 
-  function visit(parent: Element): boolean {
+  function visit(parent: Element, inheritedDecoration?: string): boolean {
     const style =
       parent === paragraph ? paragraphStyle : getComputedStyle(parent);
     if (
@@ -313,6 +316,10 @@ function readRuns(
 
     const measurement =
       parent === paragraph ? paragraphMeasurement : measurementStyle(style);
+    const textDecoration =
+      style.textDecorationLine === 'none'
+        ? inheritedDecoration
+        : style.textDecoration;
     for (const node of parent.childNodes) {
       if (node instanceof Text) {
         if (parent.matches('a[href]') && /^https?:\/\/\S+$/iu.test(node.data)) {
@@ -342,7 +349,10 @@ function readRuns(
               text,
               width: textWidth(text, measurement),
               ...(punctuation.test(text)
-                ? glyphInk(text, measurement.font)
+                ? {
+                    ...glyphInk(text, measurement.font),
+                    textDecoration,
+                  }
                 : {}),
               start,
               end,
@@ -461,7 +471,8 @@ function readRuns(
             ? { ink: { left: ink.left + inset, right: ink.right + inset } }
             : {}),
         });
-      } else if (!node.matches(inlineTags) || !visit(node)) return false;
+      } else if (!node.matches(inlineTags) || !visit(node, textDecoration))
+        return false;
     }
     return true;
   }
@@ -501,6 +512,34 @@ function spacing(position: Position, side: Edit['side'], amount: number): Edit {
   return { node, position, side };
 }
 
+function compressedPunctuation(
+  token: Token,
+  leading: number,
+  trailing: number,
+): Edit | undefined {
+  if (!('offset' in token.start) || !('offset' in token.end)) return;
+  const node = document.createElement('span');
+  const trim = leading + trailing;
+  const scale = 1 - trim / token.width;
+  node.className = 'blog-compressed-punctuation';
+  node.dataset.blogGlyph = token.text;
+  node.style.setProperty('--blog-punctuation-trim', `${-trim}px`);
+  node.style.setProperty('--blog-punctuation-scale', `${scale}`);
+  node.style.setProperty('--blog-glyph-offset', `${-leading / scale}px`);
+  node.style.setProperty('--blog-glyph-scale', `${1 / scale}`);
+  if (token.textDecoration)
+    node.style.setProperty(
+      '--blog-punctuation-decoration',
+      token.textDecoration,
+    );
+  return {
+    node,
+    position: token.start,
+    side: 'before',
+    endOffset: token.end.offset,
+  };
+}
+
 function hyphen(position: Position): Edit {
   const node = document.createElement('span');
   // Generated content is neither copied nor part of the text.
@@ -518,17 +557,18 @@ function lineBreak(position: Position): Edit {
 }
 
 function applyEdits(edits: Edit[]) {
-  const textEdits = new Map<Text, { offset: number; node: Node }[]>();
+  const textEdits = new Map<Text, (Edit & { offset: number })[]>();
   const afterElement = new Map<Element, Node>();
   const added: Node[] = [];
-  for (const { node, position, side } of edits) {
+  for (const edit of edits) {
+    const { node, position, side } = edit;
     node.setAttribute('data-blog-typeset-edit', '');
     added.push(node);
     if ('offset' in position) {
       const edits = textEdits.get(position.node) ?? [];
       edits.push({
+        ...edit,
         offset: position.offset,
-        node,
       });
       textEdits.set(position.node, edits);
     } else if (side === 'before') {
@@ -545,14 +585,22 @@ function applyEdits(edits: Edit[]) {
     originals.set(text, text.data);
     const fragment = document.createDocumentFragment();
     let start = 0;
-    for (const { offset, node } of edits.sort((a, b) => a.offset - b.offset)) {
+    // Place gaps and line ends before the wrapped text at a shared offset.
+    edits.sort(
+      (a, b) =>
+        a.offset - b.offset ||
+        Number(a.endOffset !== undefined) - Number(b.endOffset !== undefined),
+    );
+    for (const { offset, node, endOffset = offset } of edits) {
       if (offset > start) {
         const chunk = document.createTextNode(text.data.slice(start, offset));
         fragment.append(chunk);
         added.push(chunk);
       }
+      if (endOffset > offset)
+        node.textContent = text.data.slice(offset, endOffset);
       fragment.append(node);
-      start = offset;
+      start = endOffset;
     }
     if (start < text.length) {
       const rest = document.createTextNode(text.data.slice(start));
@@ -567,6 +615,29 @@ function applyEdits(edits: Edit[]) {
     for (const node of added) node.parentNode?.removeChild(node);
     for (const [text, value] of originals) text.data = value;
   };
+}
+
+function punctuationBearing(
+  token: Token | undefined,
+  em: number,
+  side: 'before' | 'after',
+) {
+  if (!token || !('offset' in token.start)) return 0;
+  // WebKit can report the full advance as the ink bounds. Use the same
+  // conventional trim as the line breaker when no bearings are available.
+  if (
+    !token.ink ||
+    (token.ink.left === 0 && Math.abs(token.ink.right - token.width) < 0.5)
+  )
+    return fullWidthPunctuationTrim(token, em, side);
+  const { left, right } = token.ink;
+  return Math.max(
+    0,
+    Math.min(
+      token.width - (right - left),
+      side === 'before' ? left : token.width - right,
+    ),
+  );
 }
 
 function measureInBrowser(runs: Run[], punctuationOnly = false): Run[] {
@@ -636,19 +707,49 @@ function planRuns(runs: Run[], width: number, em: number, hanWidth: number) {
       const lines = layoutChineseParagraph(tokens, width, em, hanWidth);
       if (!lines) return;
       for (const [index, line] of lines.entries()) {
-        // Combine adjustments at the same text boundary into one gap.
-        for (let i = 1; i < line.beforeAdjustments.length; i++) {
-          const before = line.beforeAdjustments[i]!;
-          if (!before) continue;
-          const previous = tokens[line.start + i - 1]!.end;
-          const current = tokens[line.start + i]!.start;
+        const beforeTrim = line.adjustments.map(() => 0);
+        const afterTrim = line.adjustments.map(() => 0);
+        for (let i = 0; i <= line.adjustments.length; i++) {
+          const before = line.beforeAdjustments[i] ?? 0;
+          const after = line.adjustments[i - 1] ?? 0;
+          const previous = i > 0 ? tokens[line.start + i - 1] : undefined;
+          const current =
+            i < line.adjustments.length ? tokens[line.start + i] : undefined;
+          const gap = before + after;
+          if (gap < -1 / 64) {
+            // Trim the facing blank sides so the selectable advances touch.
+            const trailing = Math.min(
+              -gap,
+              punctuationBearing(previous, em, 'after'),
+            );
+            const leading = Math.min(
+              -gap - trailing,
+              punctuationBearing(current, em, 'before'),
+            );
+            if (trailing || leading) {
+              if (previous) {
+                afterTrim[i - 1] = trailing;
+                line.adjustments[i - 1] = gap + trailing + leading;
+              }
+              if (current) {
+                beforeTrim[i] = leading;
+                line.beforeAdjustments[i] = previous ? 0 : gap + leading;
+              }
+              continue;
+            }
+          }
+          const previousEnd = previous?.end;
+          const currentStart = current?.start;
           if (
-            'offset' in previous &&
-            'offset' in current &&
-            previous.node === current.node &&
-            previous.offset === current.offset
+            before &&
+            previousEnd &&
+            currentStart &&
+            'offset' in previousEnd &&
+            'offset' in currentStart &&
+            previousEnd.node === currentStart.node &&
+            previousEnd.offset === currentStart.offset
           ) {
-            line.adjustments[i - 1] = line.adjustments[i - 1]! + before;
+            line.adjustments[i - 1] = gap;
             line.beforeAdjustments[i] = 0;
           }
         }
@@ -656,6 +757,12 @@ function planRuns(runs: Run[], width: number, em: number, hanWidth: number) {
           const token = tokens[line.start + index]!;
           const before = line.beforeAdjustments[index]!;
           if (before) edits.push(spacing(token.start, 'before', before));
+          const leading = beforeTrim[index]!;
+          const trailing = afterTrim[index]!;
+          if (leading || trailing) {
+            const compressed = compressedPunctuation(token, leading, trailing);
+            if (compressed) edits.push(compressed);
+          }
           const amount = line.adjustments[index]!;
           if (amount)
             edits.push(spacing(afterLink(token.end), 'after', amount));

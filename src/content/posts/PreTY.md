@@ -111,9 +111,9 @@ typeset基于Python，不能简单搬上网页。那么，为什么不直接用t
 
 我不准备把PreTY单独发包，PreTY对我的博客高度定制，PreTY与tiqian也不存在竞争关系。因此，我可以放心大胆地去和tiqian的开发者交流，看看他们都踩过哪些坑。印象比较深刻的有几个，分别是下划线间断、选区样式，和letter-spacing。
 
-![下划线间断](https://s3.penclub.club/alist/blog/PreTY-1.png "下划线间断")
+![下划线间断](https://s3.penclub.club/alist/blog/PreTY-1.png '下划线间断')
 
-![选区样式](https://s3.penclub.club/alist/blog/PreTY-2.png "选区样式")
+![选区样式](https://s3.penclub.club/alist/blog/PreTY-2.png '选区样式')
 
 下划线间断是最好修的，选区样式需要比较细致的hack。具体如何，可以让Agent阅读代码并解释，此处按下不表。
 

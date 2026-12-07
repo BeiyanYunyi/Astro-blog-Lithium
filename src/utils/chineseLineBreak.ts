@@ -134,13 +134,14 @@ function canBreakAfter(
   );
 }
 
-function punctuationTrim(
+export function fullWidthPunctuationTrim(
   token: ChineseLayoutToken,
   em: number,
-  pattern: RegExp,
+  side: 'before' | 'after',
 ): number {
   // Half-width fallback glyphs and punctuation already narrowed by the font
   // may have no extra sidebearing to remove.
+  const pattern = side === 'before' ? fullWidthOpening : fullWidthTrailingSpace;
   return !token.literal && pattern.test(token.text)
     ? Math.max(0, token.width - em / 2)
     : 0;
@@ -509,10 +510,10 @@ export function layoutChineseParagraph(
 
   const quoteCells = tokens.map((token) => quoteCell(token, hanWidth));
   const leading = tokens.map((token, index) =>
-    quoteCells[index] ? 0 : punctuationTrim(token, em, fullWidthOpening),
+    quoteCells[index] ? 0 : fullWidthPunctuationTrim(token, em, 'before'),
   );
   const trailing = tokens.map((token, index) =>
-    quoteCells[index] ? 0 : punctuationTrim(token, em, fullWidthTrailingSpace),
+    quoteCells[index] ? 0 : fullWidthPunctuationTrim(token, em, 'after'),
   );
   const beforeBlank = tokens.map((token, index) =>
     punctuationBlank(token, quoteCells[index], 'before', leading[index]!),

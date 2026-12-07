@@ -57,6 +57,7 @@ export default defineConfig({
     'blog-typeset',
     'blog-typeset-wrap',
     'blog-typeset-list-text',
+    'blog-compressed-punctuation',
     'blog-selection-painted',
     'blog-selection-inactive',
     'print:hidden',
@@ -102,6 +103,15 @@ export default defineConfig({
       '[--blog-selection-color:color-mix(in_srgb,gray_30%,transparent)]',
     'blog-typeset-list-text': '[@media_screen]:block',
     'blog-typeset-wrap': '[@media_screen]:[overflow-wrap:anywhere]',
+    // Scale the selectable text box to match its trimmed advance. Invert
+    // that transform on the visible glyph to preserve its shape.
+    'blog-compressed-punctuation': [
+      '[@media_screen]:(inline-block relative [margin-inline-end:var(--blog-punctuation-trim)] [transform:scaleX(var(--blog-punctuation-scale))] origin-left [text-decoration:var(--blog-punctuation-decoration,none)] [-webkit-text-fill-color:transparent])',
+      '[@media_screen]:before:(absolute start-[var(--blog-glyph-offset)] pointer-events-none select-none [transform:scaleX(var(--blog-glyph-scale))] origin-left [-webkit-text-fill-color:currentColor])',
+      '[@media_screen]:before:![content:attr(data-blog-glyph)_/_""]',
+      // Firefox uses the selection color to paint the transparent source glyph.
+      '[@media_screen]:[&::selection]:[color:transparent]',
+    ],
     'blog-typeset': [
       '[@media_screen]:!whitespace-nowrap',
       '[@media_screen]:[text-autospace:no-autospace]',
