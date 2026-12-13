@@ -267,8 +267,8 @@ importers:
         specifier: ^0.35.5
         version: 0.35.5(@types/node@26.6.6)
       sodesu-comment:
-        specifier: ^0.6.4
-        version: 0.6.4(svelte@5.59.1)
+        specifier: ^0.7.0
+        version: 0.7.0(svelte@5.59.1)
       svelte:
         specifier: ^5.59.1
         version: 5.59.1
@@ -3180,8 +3180,8 @@ packages:
     resolution: {integrity: sha512-j7WyPdf0CJoutMzMoPLF/bVXHtKZIT9Rb4eGeEbWw8X2t5oirjPgpL+OpaENZrILYaXqYwnVH+qgUwVbl+pUJQ==}
     engines: {node: '>= 18'}
 
-  sodesu-comment@0.6.4:
-    resolution: {integrity: sha512-tl3qz0QnYboIQ0jKe9lO/T57J272lCBBQ3aqiE+cCUbF7vR0lEgwny8wvCBfBsFStfQrkOhogJhbdH9h2ZNbpg==}
+  sodesu-comment@0.7.0:
+    resolution: {integrity: sha512-Hnr7MmiElVcyz6WZGMrq3mbXvMQZ7jSLAZcDUgLP9ltmekwftQQBWbFj/9SmNm+sawrqqDJ5BOr2M5px7LCTjg==}
     peerDependencies:
       svelte: ^5.57.3
     peerDependenciesMeta:
@@ -6089,7 +6089,7 @@ snapshots:
 
   smol-toml@1.9.1: {}
 
-  sodesu-comment@0.6.4(svelte@5.59.1):
+  sodesu-comment@0.7.0(svelte@5.59.1):
     dependencies:
       '@waline/api': 1.1.2
       '@webc.site/math': 0.1.41
